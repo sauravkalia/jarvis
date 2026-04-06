@@ -1,4 +1,11 @@
-document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
-  <h1>Jarvis</h1>
-  <p>Voice-controlled agent interface</p>
-`;
+import { listen } from "@tauri-apps/api/event";
+
+type JarvisStatus = "idle" | "listening" | "processing" | "error";
+
+const pill = document.getElementById("jarvis-pill");
+
+listen<JarvisStatus>("jarvis-status", (event) => {
+  if (pill) {
+    pill.setAttribute("data-status", event.payload);
+  }
+});
