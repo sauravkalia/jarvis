@@ -243,4 +243,22 @@ impl GeminiLive {
   pub async fn recv_function_call(&mut self) -> Option<FunctionCall> {
     self.function_call_rx.recv().await
   }
+
+  /// Split into parts to allow concurrent use in `tokio::select!`.
+  /// Returns (audio_in_tx, function_result_tx, audio_out_rx, function_call_rx).
+  pub fn split(
+    self,
+  ) -> (
+    mpsc::UnboundedSender<Vec<i16>>,
+    mpsc::UnboundedSender<FunctionResult>,
+    mpsc::UnboundedReceiver<Vec<i16>>,
+    mpsc::UnboundedReceiver<FunctionCall>,
+  ) {
+    (
+      self.audio_in_tx,
+      self.function_result_tx,
+      self.audio_out_rx,
+      self.function_call_rx,
+    )
+  }
 }
