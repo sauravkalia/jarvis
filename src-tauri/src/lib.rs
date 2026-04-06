@@ -1,4 +1,7 @@
+pub mod agent;
 pub mod config;
+pub mod state;
+pub mod tray;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
