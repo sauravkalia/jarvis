@@ -1,7 +1,9 @@
 pub mod agent;
+pub mod audio;
 pub mod config;
 pub mod state;
 pub mod tray;
+pub mod wake_word;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
