@@ -10,11 +10,29 @@ silence_timeout_secs = 30
 
 [gemini]
 api_key_env = "GEMINI_API_KEY"
-model = "gemini-2.0-flash-live"
+model = "gemini-2.5-flash"
 
 [porcupine]
 access_key_env = "PORCUPINE_ACCESS_KEY"
 sensitivity = 0.5
+
+[stt]
+# Download e.g. ggml-large-v3-turbo-q5_0.bin from huggingface.co/ggerganov/whisper.cpp
+# and place it at the path below.
+model_path = ""
+
+[tts]
+voice = "Samantha"
+rate = 220
+
+[gemini_tts]
+# When enabled, Jarvis uses Gemini's native voice (same as the Gemini app)
+# instead of macOS `say`. Falls back to macOS `say` on error.
+enabled = true
+model = "gemini-2.5-flash-preview-tts"
+# Voices: Aoede (warm), Charon (deep), Kore (crisp), Puck (playful),
+# Fenrir (gravelly), Leda, Orus, Callirrhoe, Zephyr — full list in Gemini docs.
+voice = "Aoede"
 
 [agents.default]
 command = "claude"
@@ -31,8 +49,74 @@ pub struct Config {
   pub gemini: GeminiConfig,
   pub porcupine: PorcupineConfig,
   #[serde(default)]
+  pub stt: SttConfig,
+  #[serde(default)]
+  pub tts: TtsConfig,
+  #[serde(default)]
+  pub gemini_tts: GeminiTtsConfig,
+  #[serde(default)]
   pub agents: HashMap<String, AgentConfig>,
 }
+
+#[derive(Debug, Deserialize, Clone)]
+pub struct GeminiTtsConfig {
+  #[serde(default = "default_gemini_tts_enabled")]
+  pub enabled: bool,
+  #[serde(default = "default_gemini_tts_model")]
+  pub model: String,
+  #[serde(default = "default_gemini_tts_voice")]
+  pub voice: String,
+}
+
+impl Default for GeminiTtsConfig {
+  fn default() -> Self {
+    Self {
+      enabled: default_gemini_tts_enabled(),
+      model: default_gemini_tts_model(),
+      voice: default_gemini_tts_voice(),
+    }
+  }
+}
+
+fn default_gemini_tts_enabled() -> bool { true }
+fn default_gemini_tts_model() -> String { "gemini-2.5-flash-preview-tts".into() }
+fn default_gemini_tts_voice() -> String { "Aoede".into() }
+
+#[derive(Debug, Deserialize, Clone)]
+pub struct SttConfig {
+  #[serde(default = "default_stt_model")]
+  pub model_path: String,
+}
+
+impl Default for SttConfig {
+  fn default() -> Self {
+    Self { model_path: default_stt_model() }
+  }
+}
+
+pub fn default_stt_model() -> String {
+  dirs::home_dir()
+    .map(|h| h.join(".jarvis/models/ggml-large-v3-turbo-q5_0.bin"))
+    .map(|p| p.to_string_lossy().into_owned())
+    .unwrap_or_default()
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub struct TtsConfig {
+  #[serde(default = "default_voice")]
+  pub voice: String,
+  #[serde(default = "default_rate")]
+  pub rate: u32,
+}
+
+impl Default for TtsConfig {
+  fn default() -> Self {
+    Self { voice: default_voice(), rate: default_rate() }
+  }
+}
+
+fn default_voice() -> String { "Samantha".into() }
+fn default_rate() -> u32 { 220 }
 
 #[derive(Debug, Deserialize, Clone)]
 pub struct GeneralConfig {

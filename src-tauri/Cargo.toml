@@ -17,19 +17,22 @@ path = "src/main.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri = { version = "2", features = ["tray-icon", "image-png", "macos-private-api"] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
-tokio-tungstenite = { version = "0.26", features = ["native-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 cpal = "0.15"
 # pv_porcupine - all crates.io versions yanked; will add wake-word engine in Task 6
 toml = "0.8"
-base64 = "0.22"
+whisper-rs = { version = "0.13", default-features = false, features = ["metal"] }
+voice_activity_detector = "0.2"
 url = "2"
 dirs = "5"
 log = "0.4"
 env_logger = "0.11"
-futures-util = "0.3"
-tokio-util = "0.7"
+dotenvy = "0.15.7"
+base64 = "0.22"
+rusqlite = { version = "0.32", features = ["bundled"] }
+async-trait = "0.1"

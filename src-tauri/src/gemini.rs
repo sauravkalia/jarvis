@@ -1,264 +1,181 @@
-use base64::Engine as _;
-use futures_util::{SinkExt, StreamExt};
-use serde_json::json;
-use tokio::sync::mpsc;
-use tokio_tungstenite::tungstenite::Message;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 
-const GEMINI_LIVE_WS_URL: &str = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
+const GEMINI_API_BASE: &str = "https://generativelanguage.googleapis.com/v1beta";
 
-const SYSTEM_PROMPT: &str = r#"You are Jarvis, a voice-controlled AI assistant. You help the user by executing tasks through function calls. Be concise and direct in your responses. When the user asks you to do something that requires an agent, use the send_to_agent function. When they ask about the status of a previous task, use read_agent_status."#;
+const SYSTEM_PROMPT: &str = r#"You are Jarvis, a voice assistant for software developers on macOS. You help by executing tasks through function calls. Be concise and direct.
 
+You have TWO types of capabilities:
+
+1. **System actions** (instant, no coding agent needed):
+   - `open_terminal` — Open a new Terminal window, optionally run a command in it
+   - `open_app` — Launch any macOS application by name
+   - `start_claude_session` — Open a new interactive Claude Code chat session in Terminal
+   - `run_shell_command` — Run a quick shell command and return output (for simple things like ls, pwd, git status)
+
+2. **Coding agent actions** (sends tasks to Claude Code):
+   - `send_to_agent` — Send complex coding tasks (write code, fix bugs, refactor, run tests)
+   - `read_agent_status` — Check if the agent has a previous session
+
+**Decision guide:**
+- "Open terminal" → use `open_terminal`
+- "Open VS Code" / "Open Slack" → use `open_app`
+- "Start a Claude session" / "Open Claude Code" → use `start_claude_session`
+- "What files are here?" / "git status" → use `run_shell_command`
+- "Fix the login bug" / "Write a React component" / "Run the tests" → use `send_to_agent`
+
+Always prefer system actions for simple tasks. Only use send_to_agent for actual coding work.
+
+Keep spoken replies short — one or two sentences. Speak in English only."#;
+
+#[derive(Debug, Clone)]
 pub struct FunctionCall {
-  pub id: String,
   pub name: String,
-  pub args: serde_json::Value,
+  pub args: Value,
 }
 
+#[derive(Debug, Clone)]
 pub struct FunctionResult {
-  pub id: String,
   pub name: String,
-  pub response: serde_json::Value,
+  pub response: Value,
 }
 
-pub struct GeminiLive {
-  audio_out_rx: mpsc::UnboundedReceiver<Vec<i16>>,
-  function_call_rx: mpsc::UnboundedReceiver<FunctionCall>,
-  audio_in_tx: mpsc::UnboundedSender<Vec<i16>>,
-  function_result_tx: mpsc::UnboundedSender<FunctionResult>,
+#[derive(Debug, Clone)]
+pub struct StepResponse {
+  pub text: Option<String>,
+  pub calls: Vec<FunctionCall>,
+  /// The model's turn, ready to push onto history before sending tool results back.
+  pub model_turn: Turn,
 }
 
-/// Build the initial setup message sent when the WebSocket connection opens.
-pub fn build_setup_message(model: &str) -> serde_json::Value {
-  json!({
-    "setup": {
-      "model": model,
-      "generation_config": {
-        "response_modalities": ["AUDIO"],
-        "speech_config": {
-          "voice_config": {
-            "prebuilt_voice_config": {
-              "voice_name": "Aoede"
-            }
+/// One turn in the conversation, in Gemini's `contents[]` format.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Turn(pub Value);
+
+impl Turn {
+  pub fn user_text(text: impl Into<String>) -> Self {
+    Turn(json!({
+      "role": "user",
+      "parts": [{ "text": text.into() }]
+    }))
+  }
+
+  pub fn model_parts(parts: Vec<Value>) -> Self {
+    Turn(json!({
+      "role": "model",
+      "parts": parts
+    }))
+  }
+
+  pub fn tool_results(results: &[FunctionResult]) -> Self {
+    let parts: Vec<Value> = results
+      .iter()
+      .map(|r| {
+        json!({
+          "functionResponse": {
+            "name": r.name,
+            "response": r.response,
           }
-        }
-      },
-      "system_instruction": {
-        "parts": [{ "text": SYSTEM_PROMPT }]
-      },
-      "tools": [{
-        "function_declarations": [
-          {
-            "name": "send_to_agent",
-            "description": "Send a task prompt to the coding agent for execution",
-            "parameters": {
-              "type": "object",
-              "properties": {
-                "prompt": {
-                  "type": "string",
-                  "description": "The task description to send to the agent"
-                }
-              },
-              "required": ["prompt"]
-            }
-          },
-          {
-            "name": "read_agent_status",
-            "description": "Read the current status or result of the coding agent",
-            "parameters": {
-              "type": "object",
-              "properties": {},
-              "required": []
-            }
-          }
-        ]
-      }]
-    }
-  })
+        })
+      })
+      .collect();
+    Turn(json!({
+      "role": "user",
+      "parts": parts
+    }))
+  }
 }
 
-/// Convert PCM i16 samples to base64-encoded bytes and wrap in a realtime_input message.
-pub fn build_audio_message(pcm_data: &[i16]) -> serde_json::Value {
-  let bytes: Vec<u8> = pcm_data
-    .iter()
-    .flat_map(|&s| s.to_le_bytes())
-    .collect();
-  let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
-
-  json!({
-    "realtime_input": {
-      "media_chunks": [{
-        "mime_type": "audio/pcm;rate=16000",
-        "data": encoded
-      }]
-    }
-  })
+pub struct GeminiClient {
+  api_key: String,
+  model: String,
+  http: reqwest::Client,
 }
 
-/// Wrap a function result into a tool_response message.
-pub fn build_function_result_message(result: &FunctionResult) -> serde_json::Value {
-  json!({
-    "tool_response": {
-      "function_responses": [{
-        "id": result.id,
-        "name": result.name,
-        "response": result.response
-      }]
-    }
-  })
-}
+impl GeminiClient {
+  pub fn new(api_key: impl Into<String>, model: impl Into<String>) -> Self {
+    let http = reqwest::Client::builder()
+      .timeout(std::time::Duration::from_secs(30))
+      .build()
+      .expect("reqwest client build");
+    Self { api_key: api_key.into(), model: model.into(), http }
+  }
 
-impl GeminiLive {
-  /// Connect to the Gemini Live WebSocket API, send the setup message,
-  /// and spawn background tasks for bidirectional streaming.
-  pub async fn connect(api_key: &str, model: &str) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-    let url = format!("{GEMINI_LIVE_WS_URL}?key={api_key}");
-    let (ws_stream, _response) =
-      tokio_tungstenite::connect_async(&url).await?;
-    let (mut ws_tx, mut ws_rx) = ws_stream.split();
+  /// Run one model turn against the given conversation history.
+  /// `declarations` is the list of function declarations from `IntentRegistry::declarations()`.
+  /// Returns text + any function calls the model wants executed.
+  pub async fn step(
+    &self,
+    history: &[Turn],
+    declarations: &[Value],
+  ) -> Result<StepResponse, String> {
+    let url = format!(
+      "{}/models/{}:generateContent?key={}",
+      GEMINI_API_BASE, self.model, self.api_key
+    );
 
-    // Send the setup message
-    let setup = build_setup_message(model);
-    ws_tx
-      .send(Message::Text(setup.to_string().into()))
-      .await?;
-
-    // Wait for setup complete acknowledgement
-    if let Some(msg) = ws_rx.next().await {
-      let msg = msg?;
-      log::info!("Gemini setup response: {}", msg);
-    }
-
-    // Channels: audio in (mic -> gemini) and function results (app -> gemini)
-    let (audio_in_tx, mut audio_in_rx) = mpsc::unbounded_channel::<Vec<i16>>();
-    let (function_result_tx, mut function_result_rx) = mpsc::unbounded_channel::<FunctionResult>();
-
-    // Channels: audio out (gemini -> speaker) and function calls (gemini -> app)
-    let (audio_out_tx, audio_out_rx) = mpsc::unbounded_channel::<Vec<i16>>();
-    let (function_call_tx, function_call_rx) = mpsc::unbounded_channel::<FunctionCall>();
-
-    // Send task: reads from audio_in and function_result channels, sends to WebSocket
-    tokio::spawn(async move {
-      loop {
-        tokio::select! {
-          Some(frame) = audio_in_rx.recv() => {
-            let msg = build_audio_message(&frame);
-            if ws_tx.send(Message::Text(msg.to_string().into())).await.is_err() {
-              break;
-            }
-          }
-          Some(result) = function_result_rx.recv() => {
-            let msg = build_function_result_message(&result);
-            if ws_tx.send(Message::Text(msg.to_string().into())).await.is_err() {
-              break;
-            }
-          }
-          else => break,
-        }
+    let body = json!({
+      "contents": history.iter().map(|t| &t.0).collect::<Vec<_>>(),
+      "systemInstruction": { "parts": [{ "text": SYSTEM_PROMPT }] },
+      "tools": [{ "functionDeclarations": declarations }],
+      "generationConfig": {
+        "temperature": 0.2,
+        "maxOutputTokens": 256,
       }
     });
 
-    // Receive task: reads from WebSocket, routes to audio_out or function_call channels
-    tokio::spawn(async move {
-      while let Some(Ok(msg)) = ws_rx.next().await {
-        let text = match msg {
-          Message::Text(t) => t.to_string(),
-          Message::Binary(b) => {
-            if let Ok(s) = String::from_utf8(b.to_vec()) {
-              s
-            } else {
-              continue;
-            }
-          }
-          Message::Close(_) => break,
-          _ => continue,
-        };
+    let resp = self
+      .http
+      .post(&url)
+      .json(&body)
+      .send()
+      .await
+      .map_err(|e| format!("gemini http error: {}", e))?;
 
-        let parsed: serde_json::Value = match serde_json::from_str(&text) {
-          Ok(v) => v,
-          Err(_) => continue,
-        };
+    if !resp.status().is_success() {
+      let status = resp.status();
+      let body = resp.text().await.unwrap_or_default();
+      return Err(format!("gemini http {}: {}", status, body));
+    }
 
-        // Check for audio data in serverContent.modelTurn.parts[].inlineData.data
-        if let Some(parts) = parsed
-          .pointer("/serverContent/modelTurn/parts")
-          .and_then(|v| v.as_array())
-        {
-          for part in parts {
-            if let Some(b64_data) = part
-              .pointer("/inlineData/data")
-              .and_then(|v| v.as_str())
-            {
-              if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64_data) {
-                let pcm: Vec<i16> = bytes
-                  .chunks_exact(2)
-                  .map(|chunk| i16::from_le_bytes([chunk[0], chunk[1]]))
-                  .collect();
-                if !pcm.is_empty() {
-                  let _ = audio_out_tx.send(pcm);
-                }
-              }
-            }
-          }
-        }
+    let v: Value = resp.json().await.map_err(|e| format!("gemini json parse: {}", e))?;
+    parse_response(&v)
+  }
+}
 
-        // Check for function calls in toolCall.functionCalls[]
-        if let Some(calls) = parsed
-          .pointer("/toolCall/functionCalls")
-          .and_then(|v| v.as_array())
-        {
-          for call in calls {
-            let id = call["id"].as_str().unwrap_or("").to_string();
-            let name = call["name"].as_str().unwrap_or("").to_string();
-            let args = call.get("args").cloned().unwrap_or(json!({}));
-            let _ = function_call_tx.send(FunctionCall { id, name, args });
-          }
-        }
+fn parse_response(v: &Value) -> Result<StepResponse, String> {
+  let parts = v
+    .pointer("/candidates/0/content/parts")
+    .and_then(|p| p.as_array())
+    .ok_or_else(|| {
+      format!(
+        "gemini response missing candidates[0].content.parts: {}",
+        serde_json::to_string(v).unwrap_or_default()
+      )
+    })?;
+
+  let mut text_buf = String::new();
+  let mut calls = Vec::new();
+  let mut model_parts: Vec<Value> = Vec::with_capacity(parts.len());
+
+  for part in parts {
+    if let Some(t) = part.get("text").and_then(|t| t.as_str()) {
+      if !text_buf.is_empty() {
+        text_buf.push(' ');
       }
-    });
-
-    Ok(Self {
-      audio_out_rx,
-      function_call_rx,
-      audio_in_tx,
-      function_result_tx,
-    })
+      text_buf.push_str(t);
+      model_parts.push(part.clone());
+    } else if let Some(fc) = part.get("functionCall") {
+      let name = fc.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string();
+      let args = fc.get("args").cloned().unwrap_or(json!({}));
+      calls.push(FunctionCall { name, args });
+      model_parts.push(part.clone());
+    }
   }
 
-  /// Send an audio frame to Gemini.
-  pub fn send_audio(&self, frame: Vec<i16>) {
-    let _ = self.audio_in_tx.send(frame);
-  }
-
-  /// Send a function call result back to Gemini.
-  pub fn send_function_result(&self, result: FunctionResult) {
-    let _ = self.function_result_tx.send(result);
-  }
-
-  /// Receive the next audio output chunk from Gemini.
-  pub async fn recv_audio(&mut self) -> Option<Vec<i16>> {
-    self.audio_out_rx.recv().await
-  }
-
-  /// Receive the next function call from Gemini.
-  pub async fn recv_function_call(&mut self) -> Option<FunctionCall> {
-    self.function_call_rx.recv().await
-  }
-
-  /// Split into parts to allow concurrent use in `tokio::select!`.
-  /// Returns (audio_in_tx, function_result_tx, audio_out_rx, function_call_rx).
-  pub fn split(
-    self,
-  ) -> (
-    mpsc::UnboundedSender<Vec<i16>>,
-    mpsc::UnboundedSender<FunctionResult>,
-    mpsc::UnboundedReceiver<Vec<i16>>,
-    mpsc::UnboundedReceiver<FunctionCall>,
-  ) {
-    (
-      self.audio_in_tx,
-      self.function_result_tx,
-      self.audio_out_rx,
-      self.function_call_rx,
-    )
-  }
+  Ok(StepResponse {
+    text: if text_buf.is_empty() { None } else { Some(text_buf) },
+    calls,
+    model_turn: Turn::model_parts(model_parts),
+  })
 }
