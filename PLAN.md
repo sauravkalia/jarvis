@@ -245,6 +245,23 @@ AgentVault already indexes Claude Code / Cursor / Codex / OpenCode sessions acro
 
 ---
 
+## Session Lifecycle (Q5 — locked 2026-06-03)
+
+The mechanics of when a conversation starts, stays hot, and closes. Constrains the SVG character's state machine.
+
+| # | Decision | Lock |
+|---|---|---|
+| **5a** | What opens a session | Wake word "Hey Jarvis" → audio capture → Gemini turn loop. *(Note: `gemini.rs` is an HTTP `generateContent` client, not a Live WebSocket — the "Live" framing was aspirational.)* |
+| **5b** | Mic after Jarvis replies | **Sticky with VAD.** Session stays hot for follow-ups until `general.silence_timeout_secs` of silence (default ~7s). **Already implemented** in `run_session`'s VAD loop. |
+| **5c** | What ends a session | Silence timeout (5b) **+** verbal close ("thanks / that's all / never mind") **+** click the character. Idle → after 30s the character yawns, then sleeps (frontend behavior). |
+| **5d** | Barge-in | **On.** Speaking can be interrupted — VAD during TTS should duck/stop playback and reopen the mic. *(Not yet implemented — TTS currently plays to completion; this is the next backend task.)* |
+| **5e** | How state is broadcast | **Sprite state machine.** Backend emits UI states on the `jarvis-status` event: `idle / sleeping / listening / processing / working / speaking / notification / error`. Transcript pushed on `jarvis-speech` → speech bubble. |
+| **5f** | Long-running intents (agent subprocess) | **Detach + notify.** Session shows a `working-*` sprite while the Claude Code subprocess runs; fires `notification` + voice on completion rather than blocking. *(Partial: `working` sprite cycle wired; full async detach/notify is a follow-up.)* |
+
+**Implementation status (2026-06-03):** full-width transparent click-through overlay strip + cursor-passthrough toggle, expanded 8-state sprite machine (all 14 SVGs now wired), speech bubble, and idle→yawn→sleep are built and type-check clean. **Remaining:** barge-in (5d) and true async detach/notify for 5f.
+
+---
+
 ## First task for the new Claude Code session
 
 Skim this plan, then `git status` + `git log -10` to confirm the current branch state. Ask Saurav:

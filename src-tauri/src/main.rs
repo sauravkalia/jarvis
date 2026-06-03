@@ -10,7 +10,7 @@ use jarvis_lib::memory::{self, MemoryStore, TraceEntry};
 use jarvis_lib::state::{AppState, AppStatus};
 use jarvis_lib::stt::{self, Stt, SttConfig};
 use jarvis_lib::tray::{create_tray, update_tray_icon};
-use jarvis_lib::tts::{GeminiTts, GeminiTtsConfig, Tts, TtsConfig};
+use jarvis_lib::tts::{GeminiTts, GeminiTtsConfig, PiperConfig, PiperTts, Tts, TtsConfig};
 use jarvis_lib::vad::{self, VadConfig};
 use jarvis_lib::wake_word::{EnergyDetector, WakeWordDetector, WakeWordEngine};
 use serde_json::json;
@@ -58,8 +58,15 @@ fn update_status(app: &AppHandle, _state: &Arc<AppState>, status: AppStatus) {
   let _ = app.emit("jarvis-status", status_str);
 }
 
-fn emit_speaking(app: &AppHandle) {
-  let _ = app.emit("jarvis-status", "speaking");
+/// Emit a UI state directly (richer than the tray's 4 AppStatus variants:
+/// idle/sleeping/listening/processing/working/speaking/notification/error).
+fn emit_ui(app: &AppHandle, status: &str) {
+  let _ = app.emit("jarvis-status", status);
+}
+
+/// Push the assistant's spoken text to the frontend speech bubble.
+fn emit_speech(app: &AppHandle, text: &str) {
+  let _ = app.emit("jarvis-speech", text);
 }
 
 fn main() {
@@ -134,6 +141,12 @@ fn main() {
     model: config.gemini_tts.model.clone(),
     voice: config.gemini_tts.voice.clone(),
   };
+  let piper_enabled = config.piper.enabled;
+  let piper_cfg = PiperConfig {
+    binary: config.piper.binary.clone(),
+    model_path: config.piper.model_path.clone(),
+    sample_rate: config.piper.sample_rate,
+  };
   let state = AppState::new(config);
 
   tauri::Builder::default()
@@ -147,26 +160,36 @@ fn main() {
       let stt_cfg = stt_cfg.clone();
       let tts_cfg = tts_cfg.clone();
       let gemini_tts_cfg = gemini_tts_cfg.clone();
+      let piper_cfg = piper_cfg.clone();
 
       create_tray(&app_handle)?;
 
-      // Position window above the Dock at bottom-center of screen
+      // Full-width transparent strip across the bottom of the primary monitor.
+      // The character lives centered in this strip; the rest of the strip is
+      // click-through. Because Tauri transparent windows receive no mousemove,
+      // a cursor-position poll toggles set_ignore_cursor_events so the sprite
+      // region is interactive (eye-tracking + clicks) and everything else
+      // passes clicks through to the apps beneath.
       if let Some(window) = app.get_webview_window("main") {
         if let Ok(Some(monitor)) = window.primary_monitor() {
-          let screen_size = monitor.size();
-          let screen_w = screen_size.width as i32;
-          let screen_h = screen_size.height as i32;
           let scale = monitor.scale_factor();
-          let dock_height = 70;
-          let win_w = 200;
-          let win_h = 250;
-          let x = ((screen_w as f64 / scale) as i32 - win_w) / 2;
-          let y = (screen_h as f64 / scale) as i32 - win_h - dock_height;
-          let _ = window.set_position(tauri::Position::Logical(tauri::LogicalPosition::new(
-            x as f64, y as f64,
+          let screen = monitor.size(); // physical
+          let screen_w = (screen.width as f64 / scale) as i32; // logical
+          let screen_h = (screen.height as f64 / scale) as i32; // logical
+          let strip_h = 340; // logical px — tall enough for sprite + speech bubble above it
+          let _ = window.set_size(tauri::Size::Logical(tauri::LogicalSize::new(
+            screen_w as f64,
+            strip_h as f64,
           )));
-          log::info!("Window positioned at ({}, {}) — above dock", x, y);
+          let _ = window.set_position(tauri::Position::Logical(tauri::LogicalPosition::new(
+            0.0,
+            (screen_h - strip_h) as f64,
+          )));
+          log::info!("Overlay strip {}x{} anchored at screen bottom", screen_w, strip_h);
         }
+        // Start fully click-through; the poll task carves out the sprite region.
+        let _ = window.set_ignore_cursor_events(true);
+        spawn_cursor_passthrough(app.handle().clone(), window.clone());
       }
 
       tauri::async_runtime::spawn(async move {
@@ -180,6 +203,8 @@ fn main() {
           tts_cfg,
           gemini_tts_cfg,
           gemini_tts_enabled,
+          piper_cfg,
+          piper_enabled,
           silence_timeout_secs,
         )
         .await;
@@ -196,6 +221,41 @@ fn main() {
     .expect("error while running tauri application");
 }
 
+/// Poll the global cursor ~30x/sec and make the overlay interactive only while
+/// the cursor is over the centered character column; click-through elsewhere.
+/// Tauri transparent windows get no mousemove, so this is how the sprite stays
+/// clickable while the rest of the full-width strip lets clicks fall through.
+fn spawn_cursor_passthrough(app: AppHandle, window: tauri::WebviewWindow) {
+  tauri::async_runtime::spawn(async move {
+    const HIT_HALF_W: f64 = 150.0; // logical px each side of screen center
+    let mut interactive = false;
+    let mut tick = tokio::time::interval(Duration::from_millis(33));
+    loop {
+      tick.tick().await;
+      let scale = window.scale_factor().unwrap_or(1.0);
+      let (pos, size) = match (window.outer_position(), window.outer_size()) {
+        (Ok(p), Ok(s)) => (p, s),
+        _ => continue,
+      };
+      let cursor = match app.cursor_position() {
+        Ok(c) => c,
+        Err(_) => continue,
+      };
+      // All in physical pixels.
+      let center_x = pos.x as f64 + size.width as f64 / 2.0;
+      let half_w = HIT_HALF_W * scale;
+      let within_x = (cursor.x - center_x).abs() <= half_w;
+      let within_y =
+        cursor.y >= pos.y as f64 && cursor.y <= pos.y as f64 + size.height as f64;
+      let over_sprite = within_x && within_y;
+      if over_sprite != interactive {
+        interactive = over_sprite;
+        let _ = window.set_ignore_cursor_events(!interactive);
+      }
+    }
+  });
+}
+
 async fn orchestration_loop(
   app: AppHandle,
   state: Arc<AppState>,
@@ -206,6 +266,8 @@ async fn orchestration_loop(
   tts_cfg: TtsConfig,
   gemini_tts_cfg: GeminiTtsConfig,
   gemini_tts_enabled: bool,
+  piper_cfg: PiperConfig,
+  piper_enabled: bool,
   silence_timeout_secs: u64,
 ) {
   // One-time init: load whisper, prepare TTS, build Gemini client
@@ -227,7 +289,21 @@ async fn orchestration_loop(
     log::info!("gemini-tts enabled (voice={}, model={})", gemini_tts_cfg.voice, gemini_tts_cfg.model);
     Some(Arc::new(GeminiTts::new(gemini_tts_cfg)))
   } else {
-    log::info!("gemini-tts disabled; using macOS say");
+    log::info!("gemini-tts disabled");
+    None
+  };
+
+  let piper_tts: Option<Arc<PiperTts>> = if piper_enabled {
+    if piper_cfg.model_path.trim().is_empty() {
+      log::warn!("piper enabled but model_path is empty; piper disabled");
+      None
+    } else {
+      log::info!("piper enabled (binary={}, model={}, rate={})",
+        piper_cfg.binary, piper_cfg.model_path, piper_cfg.sample_rate);
+      Some(Arc::new(PiperTts::new(piper_cfg)))
+    }
+  } else {
+    log::info!("piper disabled");
     None
   };
 
@@ -302,6 +378,7 @@ async fn orchestration_loop(
       Arc::clone(&stt),
       Arc::clone(&tts),
       gemini_tts.as_ref().map(Arc::clone),
+      piper_tts.as_ref().map(Arc::clone),
       Arc::clone(&gemini),
       Arc::clone(&registry),
       Arc::clone(&declarations),
@@ -326,6 +403,7 @@ async fn run_session(
   stt: Arc<Stt>,
   tts: Arc<Tts>,
   gemini_tts: Option<Arc<GeminiTts>>,
+  piper_tts: Option<Arc<PiperTts>>,
   gemini: Arc<GeminiClient>,
   registry: Arc<IntentRegistry>,
   declarations: Arc<Vec<serde_json::Value>>,
@@ -381,11 +459,15 @@ async fn run_session(
         break;
       }
 
+      emit_ui(app, "processing"); // thinking — typing sprite
       let resp = match gemini.step(&history, &declarations).await {
         Ok(r) => r,
         Err(e) => {
           log::error!("Gemini error: {e}");
-          speak_with_fallback(gemini_tts.as_deref(), &tts, "Sorry, I had trouble reaching my brain.").await;
+          emit_ui(app, "error");
+          let msg = "Sorry, I had trouble reaching my brain.";
+          emit_speech(app, msg);
+          speak_with_fallback(piper_tts.as_deref(), gemini_tts.as_deref(), &tts, msg).await;
           break;
         }
       };
@@ -393,7 +475,8 @@ async fn run_session(
 
       if !resp.calls.is_empty() {
         *state.status.lock().await = AppStatus::Processing;
-        update_status(app, state, AppStatus::Processing);
+        let _ = update_tray_icon(app, AppStatus::Processing);
+        emit_ui(app, "working"); // executing intents — lively activity sprites
 
         let mut results = Vec::with_capacity(resp.calls.len());
         for call in resp.calls {
@@ -403,13 +486,14 @@ async fn run_session(
         history.push(Turn::tool_results(&results));
 
         *state.status.lock().await = AppStatus::Active;
-        update_status(app, state, AppStatus::Active);
-        continue;
+        let _ = update_tray_icon(app, AppStatus::Active);
+        continue; // back to top — re-emits "processing"
       }
 
       if let Some(text) = resp.text {
-        emit_speaking(app);
-        speak_with_fallback(gemini_tts.as_deref(), &tts, &text).await;
+        emit_ui(app, "speaking");
+        emit_speech(app, &text);
+        speak_with_fallback(piper_tts.as_deref(), gemini_tts.as_deref(), &tts, &text).await;
       }
       break;
     }
@@ -432,7 +516,18 @@ async fn run_session(
   Ok(())
 }
 
-async fn speak_with_fallback(gemini_tts: Option<&GeminiTts>, fallback: &Tts, text: &str) {
+async fn speak_with_fallback(
+  piper: Option<&PiperTts>,
+  gemini_tts: Option<&GeminiTts>,
+  fallback: &Tts,
+  text: &str,
+) {
+  if let Some(p) = piper {
+    match p.speak(text).await {
+      Ok(()) => return,
+      Err(e) => log::warn!("Piper TTS failed ({e}); trying Gemini TTS"),
+    }
+  }
   if let Some(g) = gemini_tts {
     match g.speak(text).await {
       Ok(()) => return,

@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-15 -25 45 45" width="500" height="500">
+  <defs>
+    <style>
+      .collapse-body {
+        transform-origin: 7.5px 16px;
+        animation: collapse 0.8s ease-in forwards;
+      }
+      .arc-fadeout {
+        animation: arc-fade 0.8s ease-in forwards;
+      }
+      .eyes-fadeout {
+        animation: eyes-off 0.4s ease-in forwards;
+      }
+      .shadow-expand {
+        animation: shadow-grow 0.8s ease-in forwards;
+      }
+      @keyframes collapse {
+        0% { transform: rotate(0deg) translateY(0); }
+        30% { transform: rotate(-5deg) translateY(1px); }
+        60% { transform: rotate(-25deg) translateY(3px); }
+        100% { transform: rotate(-80deg) translateY(5px); }
+      }
+      @keyframes arc-fade {
+        0% { opacity: 0.7; }
+        50% { opacity: 0.3; }
+        100% { opacity: 0.05; }
+      }
+      @keyframes eyes-off {
+        0% { opacity: 0.8; }
+        100% { opacity: 0; }
+      }
+      @keyframes shadow-grow {
+        0% { width: 11; opacity: 0.4; }
+        100% { width: 14; opacity: 0.25; }
+      }
+    </style>
+  </defs>
+
+  <!-- Ground Shadow -->
+  <rect class="shadow-expand" x="1" y="17" width="13" height="1" rx="0.5" fill="#000" opacity="0.35"/>
+
+  <!-- Collapsing body -->
+  <g class="collapse-body">
+    <!-- Legs -->
+    <g fill="#B91C1C">
+      <rect x="3" y="13" width="2" height="4"/>
+      <rect x="3" y="12" width="2" height="1" fill="#991B1B"/>
+      <rect x="10" y="13" width="2" height="4"/>
+      <rect x="10" y="12" width="2" height="1" fill="#991B1B"/>
+      <rect x="2" y="16" width="3" height="1" fill="#7F1D1D"/>
+      <rect x="10" y="16" width="3" height="1" fill="#7F1D1D"/>
+      <rect x="3" y="14" width="2" height="1" fill="#D4A017"/>
+      <rect x="10" y="14" width="2" height="1" fill="#D4A017"/>
+    </g>
+
+    <!-- Torso - darkening -->
+    <rect x="2" y="6" width="11" height="7" fill="#B91C1C"/>
+    <rect x="6" y="6" width="3" height="7" fill="#B8860B"/>
+    <rect x="2" y="8" width="4" height="1" fill="#991B1B"/>
+    <rect x="9" y="8" width="4" height="1" fill="#991B1B"/>
+
+    <!-- Arc Reactor - fading -->
+    <g class="arc-fadeout">
+      <rect x="6" y="8" width="3" height="3" rx="1" fill="#60A5FA"/>
+      <rect x="7" y="9" width="1" height="1" fill="#93C5FD"/>
+    </g>
+
+    <!-- Shoulders -->
+    <rect x="0" y="5" width="3" height="3" fill="#B91C1C"/>
+    <rect x="12" y="5" width="3" height="3" fill="#B91C1C"/>
+    <rect x="0" y="6" width="3" height="1" fill="#B8860B"/>
+    <rect x="12" y="6" width="3" height="1" fill="#B8860B"/>
+
+    <!-- Arms -->
+    <rect x="0" y="8" width="2" height="4" fill="#991B1B"/>
+    <rect x="0" y="11" width="2" height="2" fill="#B8860B"/>
+    <rect x="13" y="8" width="2" height="4" fill="#991B1B"/>
+    <rect x="13" y="11" width="2" height="2" fill="#B8860B"/>
+
+    <!-- Helmet -->
+    <rect x="3" y="1" width="9" height="6" rx="1" fill="#B91C1C"/>
+    <rect x="4" y="0" width="7" height="2" rx="1" fill="#991B1B"/>
+    <rect x="4" y="2" width="7" height="4" fill="#B8860B"/>
+    <rect x="7" y="2" width="1" height="4" fill="#92400E"/>
+    <rect x="5" y="5" width="5" height="1" fill="#92400E"/>
+
+    <!-- Eyes - shutting off -->
+    <g class="eyes-fadeout">
+      <rect x="4" y="3" width="3" height="1" rx="0.3" fill="#BFDBFE"/>
+      <rect x="8" y="3" width="3" height="1" rx="0.3" fill="#BFDBFE"/>
+    </g>
+
+    <!-- Mouth slit -->
+    <rect x="5" y="4.5" width="5" height="0.5" fill="#92400E" opacity="0.4"/>
+  </g>
+</svg>

@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-15 -25 45 45" width="500" height="500">
+  <defs>
+    <style>
+      .breathe-anim {
+        transform-origin: 7.5px 10px;
+        animation: breathe 3.2s infinite ease-in-out;
+      }
+      .eyes-blink {
+        transform-origin: 7.5px 5px;
+        animation: eye-blink 5s infinite ease-in-out;
+      }
+      .arc-pulse {
+        animation: arc-glow 2s infinite ease-in-out;
+      }
+      #eyes-js, #body-js, #shadow-js {
+        transition: transform 0.2s ease-out;
+      }
+      #shadow-js {
+        transform-origin: 7.5px 17px;
+      }
+      @keyframes breathe {
+        0%, 100% { transform: scale(1, 1) translate(0, 0); }
+        50% { transform: scale(1.01, 0.99) translate(0, 0.3px); }
+      }
+      @keyframes eye-blink {
+        0%, 8%, 100% { transform: scaleY(1); }
+        4% { transform: scaleY(0.1); }
+      }
+      @keyframes arc-glow {
+        0%, 100% { opacity: 0.7; }
+        50% { opacity: 1; }
+      }
+    </style>
+  </defs>
+
+  <!-- Ground Shadow -->
+  <g id="shadow-js">
+    <rect x="2" y="17" width="11" height="1" rx="0.5" fill="#000" opacity="0.4"/>
+  </g>
+
+  <!-- Legs -->
+  <g fill="#B91C1C">
+    <!-- Left leg -->
+    <rect x="3" y="13" width="2" height="4"/>
+    <rect x="3" y="12" width="2" height="1" fill="#991B1B"/>
+    <!-- Right leg -->
+    <rect x="10" y="13" width="2" height="4"/>
+    <rect x="10" y="12" width="2" height="1" fill="#991B1B"/>
+    <!-- Feet -->
+    <rect x="2" y="16" width="3" height="1" fill="#7F1D1D"/>
+    <rect x="10" y="16" width="3" height="1" fill="#7F1D1D"/>
+    <!-- Gold knee accents -->
+    <rect x="3" y="14" width="2" height="1" fill="#D4A017"/>
+    <rect x="10" y="14" width="2" height="1" fill="#D4A017"/>
+  </g>
+
+  <!-- Upper Body -->
+  <g id="body-js">
+    <g class="breathe-anim">
+      <!-- Torso - Red -->
+      <rect x="2" y="6" width="11" height="7" fill="#DC2626"/>
+      <!-- Torso - Gold center strip -->
+      <rect x="6" y="6" width="3" height="7" fill="#D4A017"/>
+      <!-- Chest plate lines -->
+      <rect x="2" y="8" width="4" height="1" fill="#B91C1C"/>
+      <rect x="9" y="8" width="4" height="1" fill="#B91C1C"/>
+
+      <!-- Arc Reactor -->
+      <g class="arc-pulse">
+        <rect x="6" y="8" width="3" height="3" rx="1" fill="#60A5FA"/>
+        <rect x="7" y="9" width="1" height="1" fill="#BFDBFE"/>
+      </g>
+
+      <!-- Shoulders - Red -->
+      <rect x="0" y="5" width="3" height="3" fill="#DC2626"/>
+      <rect x="12" y="5" width="3" height="3" fill="#DC2626"/>
+      <!-- Shoulder gold accents -->
+      <rect x="0" y="6" width="3" height="1" fill="#D4A017"/>
+      <rect x="12" y="6" width="3" height="1" fill="#D4A017"/>
+
+      <!-- Arms - Red -->
+      <rect x="0" y="8" width="2" height="4" fill="#B91C1C"/>
+      <rect x="13" y="8" width="2" height="4" fill="#B91C1C"/>
+      <!-- Hands - Gold -->
+      <rect x="0" y="11" width="2" height="2" fill="#D4A017"/>
+      <rect x="13" y="11" width="2" height="2" fill="#D4A017"/>
+
+      <!-- Helmet -->
+      <rect x="3" y="1" width="9" height="6" rx="1" fill="#DC2626"/>
+      <!-- Helmet top dome -->
+      <rect x="4" y="0" width="7" height="2" rx="1" fill="#B91C1C"/>
+      <!-- Face plate - Gold -->
+      <rect x="4" y="2" width="7" height="4" fill="#D4A017"/>
+      <!-- Face plate center line -->
+      <rect x="7" y="2" width="1" height="4" fill="#B8860B"/>
+      <!-- Chin -->
+      <rect x="5" y="5" width="5" height="1" fill="#B8860B"/>
+
+      <!-- Eyes -->
+      <g id="eyes-js">
+        <g class="eyes-blink">
+          <rect x="4" y="3" width="3" height="1" rx="0.3" fill="#BFDBFE"/>
+          <rect x="8" y="3" width="3" height="1" rx="0.3" fill="#BFDBFE"/>
+        </g>
+      </g>
+
+      <!-- Mouth slit -->
+      <rect x="5" y="4.5" width="5" height="0.5" fill="#92400E" opacity="0.6"/>
+    </g>
+  </g>
+</svg>

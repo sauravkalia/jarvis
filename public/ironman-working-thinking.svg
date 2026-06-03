@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-15 -25 45 45" width="500" height="500">
+  <defs>
+    <style>
+      .breathe-anim {
+        transform-origin: 7.5px 10px;
+        animation: breathe 3.2s infinite ease-in-out;
+      }
+      .arc-pulse {
+        animation: arc-glow 3s infinite ease-in-out;
+      }
+      .thought-1 {
+        animation: float-up-1 2.5s infinite ease-out;
+      }
+      .thought-2 {
+        animation: float-up-2 2.5s infinite ease-out 0.8s;
+      }
+      .thought-3 {
+        animation: float-up-3 2.5s infinite ease-out 1.6s;
+      }
+      @keyframes breathe {
+        0%, 100% { transform: scale(1, 1) translate(0, 0); }
+        50% { transform: scale(1.01, 0.99) translate(0, 0.3px); }
+      }
+      @keyframes arc-glow {
+        0%, 100% { opacity: 0.5; }
+        50% { opacity: 0.85; }
+      }
+      @keyframes float-up-1 {
+        0% { opacity: 0.8; transform: translate(0, 0) scale(1); }
+        100% { opacity: 0; transform: translate(1px, -6px) scale(0.3); }
+      }
+      @keyframes float-up-2 {
+        0% { opacity: 0.6; transform: translate(0, 0) scale(0.8); }
+        100% { opacity: 0; transform: translate(-1px, -5px) scale(0.2); }
+      }
+      @keyframes float-up-3 {
+        0% { opacity: 0.7; transform: translate(0, 0) scale(0.9); }
+        100% { opacity: 0; transform: translate(0.5px, -7px) scale(0.2); }
+      }
+    </style>
+  </defs>
+
+  <!-- Ground Shadow -->
+  <rect x="2" y="17" width="11" height="1" rx="0.5" fill="#000" opacity="0.4"/>
+
+  <!-- Legs -->
+  <g fill="#B91C1C">
+    <rect x="3" y="13" width="2" height="4"/>
+    <rect x="3" y="12" width="2" height="1" fill="#991B1B"/>
+    <rect x="10" y="13" width="2" height="4"/>
+    <rect x="10" y="12" width="2" height="1" fill="#991B1B"/>
+    <rect x="2" y="16" width="3" height="1" fill="#7F1D1D"/>
+    <rect x="10" y="16" width="3" height="1" fill="#7F1D1D"/>
+    <rect x="3" y="14" width="2" height="1" fill="#D4A017"/>
+    <rect x="10" y="14" width="2" height="1" fill="#D4A017"/>
+  </g>
+
+  <!-- Upper Body -->
+  <g class="breathe-anim">
+    <!-- Torso -->
+    <rect x="2" y="6" width="11" height="7" fill="#DC2626"/>
+    <rect x="6" y="6" width="3" height="7" fill="#D4A017"/>
+    <rect x="2" y="8" width="4" height="1" fill="#B91C1C"/>
+    <rect x="9" y="8" width="4" height="1" fill="#B91C1C"/>
+
+    <!-- Arc Reactor - slower pulse -->
+    <g class="arc-pulse">
+      <rect x="6" y="8" width="3" height="3" rx="1" fill="#60A5FA"/>
+      <rect x="7" y="9" width="1" height="1" fill="#BFDBFE"/>
+    </g>
+
+    <!-- Shoulders -->
+    <rect x="0" y="5" width="3" height="3" fill="#DC2626"/>
+    <rect x="12" y="5" width="3" height="3" fill="#DC2626"/>
+    <rect x="0" y="6" width="3" height="1" fill="#D4A017"/>
+    <rect x="12" y="6" width="3" height="1" fill="#D4A017"/>
+
+    <!-- Left arm - resting -->
+    <rect x="0" y="8" width="2" height="4" fill="#B91C1C"/>
+    <rect x="0" y="11" width="2" height="2" fill="#D4A017"/>
+
+    <!-- Right arm - raised to chin (thinking) -->
+    <rect x="13" y="5" width="2" height="3" fill="#B91C1C"/>
+    <rect x="11" y="4" width="2" height="2" fill="#D4A017"/>
+
+    <!-- Helmet -->
+    <rect x="3" y="1" width="9" height="6" rx="1" fill="#DC2626"/>
+    <rect x="4" y="0" width="7" height="2" rx="1" fill="#B91C1C"/>
+    <rect x="4" y="2" width="7" height="4" fill="#D4A017"/>
+    <rect x="7" y="2" width="1" height="4" fill="#B8860B"/>
+    <rect x="5" y="5" width="5" height="1" fill="#B8860B"/>
+
+    <!-- Eyes - looking up-right -->
+    <rect x="5" y="2.5" width="3" height="1" rx="0.3" fill="#BFDBFE"/>
+    <rect x="9" y="2.5" width="3" height="1" rx="0.3" fill="#BFDBFE"/>
+
+    <!-- Mouth slit -->
+    <rect x="5" y="4.5" width="5" height="0.5" fill="#92400E" opacity="0.6"/>
+  </g>
+
+  <!-- Thought bubbles -->
+  <circle class="thought-1" cx="14" cy="-2" r="0.8" fill="#60A5FA" opacity="0.6"/>
+  <circle class="thought-2" cx="16" cy="-4" r="0.6" fill="#93C5FD" opacity="0.5"/>
+  <circle class="thought-3" cx="13" cy="-3" r="0.5" fill="#BFDBFE" opacity="0.5"/>
+</svg>

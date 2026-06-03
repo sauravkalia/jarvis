@@ -10,17 +10,19 @@
     "frontendDist": "../dist"
   },
   "app": {
+    "macOSPrivateApi": true,
     "windows": [
       {
+        "label": "main",
         "title": "Jarvis",
-        "width": 340,
-        "height": 64,
-        "x": 550,
-        "y": 40,
+        "width": 200,
+        "height": 250,
         "decorations": false,
         "transparent": true,
         "alwaysOnTop": true,
-        "resizable": false
+        "resizable": false,
+        "skipTaskbar": true,
+        "visible": true
       }
     ],
     "security": {

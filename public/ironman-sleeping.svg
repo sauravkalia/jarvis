@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-15 -25 45 45" width="500" height="500">
+  <defs>
+    <style>
+      .sleep-breathe {
+        transform-origin: 7.5px 14px;
+        animation: sleep-breathe 4s infinite ease-in-out;
+      }
+      .arc-dim {
+        animation: arc-sleep 4s infinite ease-in-out;
+      }
+      .zzz-1 {
+        animation: zzz-float-1 3s infinite ease-in-out;
+      }
+      .zzz-2 {
+        animation: zzz-float-2 3s infinite ease-in-out 1s;
+      }
+      .zzz-3 {
+        animation: zzz-float-3 3s infinite ease-in-out 2s;
+      }
+      @keyframes sleep-breathe {
+        0%, 100% { transform: scale(1, 1); }
+        50% { transform: scale(1.01, 0.99); }
+      }
+      @keyframes arc-sleep {
+        0%, 100% { opacity: 0.1; }
+        50% { opacity: 0.25; }
+      }
+      @keyframes zzz-float-1 {
+        0% { opacity: 0.8; transform: translate(0, 0); }
+        100% { opacity: 0; transform: translate(2px, -5px); }
+      }
+      @keyframes zzz-float-2 {
+        0% { opacity: 0.6; transform: translate(0, 0); }
+        100% { opacity: 0; transform: translate(3px, -4px); }
+      }
+      @keyframes zzz-float-3 {
+        0% { opacity: 0.7; transform: translate(0, 0); }
+        100% { opacity: 0; transform: translate(1px, -6px); }
+      }
+    </style>
+  </defs>
+
+  <!-- Ground Shadow - wider for lying pose -->
+  <rect x="0" y="17" width="15" height="1" rx="0.5" fill="#000" opacity="0.3"/>
+
+  <!-- Sleeping Iron Man - slumped forward -->
+  <g class="sleep-breathe">
+    <!-- Legs - slightly bent -->
+    <g fill="#7F1D1D">
+      <rect x="3" y="13" width="2" height="4"/>
+      <rect x="3" y="12" width="2" height="1" fill="#991B1B"/>
+      <rect x="10" y="13" width="2" height="4"/>
+      <rect x="10" y="12" width="2" height="1" fill="#991B1B"/>
+      <rect x="2" y="16" width="3" height="1"/>
+      <rect x="10" y="16" width="3" height="1"/>
+      <rect x="3" y="14" width="2" height="1" fill="#92400E"/>
+      <rect x="10" y="14" width="2" height="1" fill="#92400E"/>
+    </g>
+
+    <!-- Torso - darker powered-down colors -->
+    <rect x="2" y="6" width="11" height="7" fill="#991B1B"/>
+    <rect x="6" y="6" width="3" height="7" fill="#92400E"/>
+    <rect x="2" y="8" width="4" height="1" fill="#7F1D1D"/>
+    <rect x="9" y="8" width="4" height="1" fill="#7F1D1D"/>
+
+    <!-- Arc Reactor - very dim -->
+    <g class="arc-dim">
+      <rect x="6" y="8" width="3" height="3" rx="1" fill="#60A5FA"/>
+      <rect x="7" y="9" width="1" height="1" fill="#93C5FD"/>
+    </g>
+
+    <!-- Shoulders - dark -->
+    <rect x="0" y="5" width="3" height="3" fill="#991B1B"/>
+    <rect x="12" y="5" width="3" height="3" fill="#991B1B"/>
+    <rect x="0" y="6" width="3" height="1" fill="#92400E"/>
+    <rect x="12" y="6" width="3" height="1" fill="#92400E"/>
+
+    <!-- Arms - hanging limp -->
+    <rect x="0" y="8" width="2" height="4" fill="#7F1D1D"/>
+    <rect x="0" y="11" width="2" height="2" fill="#92400E"/>
+    <rect x="13" y="8" width="2" height="4" fill="#7F1D1D"/>
+    <rect x="13" y="11" width="2" height="2" fill="#92400E"/>
+
+    <!-- Helmet - tilted forward (sleeping) -->
+    <rect x="3" y="2" width="9" height="6" rx="1" fill="#991B1B"/>
+    <rect x="4" y="1" width="7" height="2" rx="1" fill="#7F1D1D"/>
+    <rect x="4" y="3" width="7" height="4" fill="#92400E"/>
+    <rect x="7" y="3" width="1" height="4" fill="#7F1D1D"/>
+    <rect x="5" y="6" width="5" height="1" fill="#7F1D1D"/>
+
+    <!-- Eyes - closed (just thin lines) -->
+    <rect x="4" y="4.3" width="3" height="0.3" rx="0.1" fill="#60A5FA" opacity="0.2"/>
+    <rect x="8" y="4.3" width="3" height="0.3" rx="0.1" fill="#60A5FA" opacity="0.2"/>
+
+    <!-- Mouth slit -->
+    <rect x="5" y="5.5" width="5" height="0.5" fill="#7F1D1D" opacity="0.4"/>
+  </g>
+
+  <!-- Zzz floating -->
+  <text class="zzz-1" x="14" y="-1" font-size="2.5" font-family="monospace" font-weight="bold" fill="#60A5FA" opacity="0.6">z</text>
+  <text class="zzz-2" x="16" y="-3" font-size="2" font-family="monospace" font-weight="bold" fill="#93C5FD" opacity="0.5">z</text>
+  <text class="zzz-3" x="15" y="-5" font-size="1.5" font-family="monospace" font-weight="bold" fill="#BFDBFE" opacity="0.4">z</text>
+</svg>
