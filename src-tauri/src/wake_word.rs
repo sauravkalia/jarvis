@@ -19,6 +19,8 @@ pub struct EnergyDetector {
   cooldown: Duration,
   last_trigger: Option<Instant>,
   frame_len: usize,
+  created_at: Instant,
+  grace_period: Duration,
 }
 
 impl EnergyDetector {
@@ -28,12 +30,16 @@ impl EnergyDetector {
       cooldown,
       last_trigger: None,
       frame_len,
+      created_at: Instant::now(),
+      grace_period: Duration::from_secs(1),
     }
   }
 
-  /// Sensible defaults: threshold 500.0, cooldown 2s, 512-sample frames.
+  /// Sensible defaults: threshold 25.0, cooldown 3s, 512-sample frames.
+  /// Background noise is typically 3-10 energy, speech is 15-100+.
+  /// 1 second grace period on startup to ignore audio device artifacts.
   pub fn default_config() -> Self {
-    Self::new(500.0, Duration::from_secs(2), 512)
+    Self::new(25.0, Duration::from_secs(3), 512)
   }
 
   fn rms(frame: &[i16]) -> f64 {
@@ -47,7 +53,18 @@ impl EnergyDetector {
 
 impl WakeWordEngine for EnergyDetector {
   fn process_frame(&mut self, frame: &[i16]) -> bool {
+    // Skip frames during startup grace period (audio device artifacts)
+    if self.created_at.elapsed() < self.grace_period {
+      return false;
+    }
+
     let energy = Self::rms(frame);
+    // Log energy every ~1 second (16000/512 ≈ 31 frames/sec, log every 31st)
+    static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let count = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if count % 31 == 0 {
+      log::debug!("Audio energy: {:.1} (threshold: {:.1})", energy, self.threshold);
+    }
     if energy < self.threshold {
       return false;
     }

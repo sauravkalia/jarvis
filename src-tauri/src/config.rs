@@ -34,6 +34,20 @@ model = "gemini-2.5-flash-preview-tts"
 # Fenrir (gravelly), Leda, Orus, Callirrhoe, Zephyr — full list in Gemini docs.
 voice = "Aoede"
 
+[piper]
+# Local TTS — fully offline, zero rate limits. When enabled, takes precedence
+# over gemini_tts (and macOS `say` becomes the final fallback).
+# Install: download piper binary from github.com/rhasspy/piper/releases
+# and a voice model from huggingface.co/rhasspy/piper-voices
+enabled = false
+# Absolute path to the piper binary, or just "piper" if it's on PATH.
+binary = "piper"
+# Absolute path to the .onnx voice model (the .onnx.json must be alongside).
+model_path = ""
+# Sample rate output by the model. Most "medium"/"high" Piper voices = 22050;
+# "low" quality voices = 16000. Read from the .onnx.json if unsure.
+sample_rate = 22050
+
 [agents.default]
 command = "claude"
 args = ["-p", "You are Jarvis, a voice assistant. Be concise."]
@@ -55,8 +69,36 @@ pub struct Config {
   #[serde(default)]
   pub gemini_tts: GeminiTtsConfig,
   #[serde(default)]
+  pub piper: PiperConfig,
+  #[serde(default)]
   pub agents: HashMap<String, AgentConfig>,
 }
+
+#[derive(Debug, Deserialize, Clone)]
+pub struct PiperConfig {
+  #[serde(default)]
+  pub enabled: bool,
+  #[serde(default = "default_piper_binary")]
+  pub binary: String,
+  #[serde(default)]
+  pub model_path: String,
+  #[serde(default = "default_piper_sample_rate")]
+  pub sample_rate: u32,
+}
+
+impl Default for PiperConfig {
+  fn default() -> Self {
+    Self {
+      enabled: false,
+      binary: default_piper_binary(),
+      model_path: String::new(),
+      sample_rate: default_piper_sample_rate(),
+    }
+  }
+}
+
+fn default_piper_binary() -> String { "piper".into() }
+fn default_piper_sample_rate() -> u32 { 22050 }
 
 #[derive(Debug, Deserialize, Clone)]
 pub struct GeminiTtsConfig {

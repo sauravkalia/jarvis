@@ -49,12 +49,6 @@ impl AgentManager {
     // Add the prompt
     cmd.arg(prompt);
 
-    // Add --output-format json for structured parsing
-    if self.config.command == "claude" {
-      cmd.arg("--output-format");
-      cmd.arg("json");
-    }
-
     // Resume session if we have one and config allows it
     if self.config.resume {
       if let Some(ref sid) = self.session_id {
@@ -69,10 +63,16 @@ impl AgentManager {
       cmd.arg(tool);
     }
 
-    let output = cmd
-      .output()
-      .await
-      .map_err(|e| format!("Failed to spawn agent process: {e}"))?;
+    log::info!("Spawning agent: {} {:?}", self.config.command, cmd.as_std().get_args().collect::<Vec<_>>());
+
+    // Timeout after 120 seconds to prevent hanging
+    let output = tokio::time::timeout(
+      std::time::Duration::from_secs(120),
+      cmd.output(),
+    )
+    .await
+    .map_err(|_| "Agent process timed out after 120s".to_string())?
+    .map_err(|e| format!("Failed to spawn agent process: {e}"))?;
 
     if !output.status.success() {
       let stderr = String::from_utf8_lossy(&output.stderr);
@@ -83,6 +83,12 @@ impl AgentManager {
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+    log::info!("Agent exited with status: {}", output.status);
+    if !stderr.is_empty() {
+      log::debug!("Agent stderr: {}", &stderr[..stderr.len().min(500)]);
+    }
+    log::debug!("Agent stdout (first 500 chars): {}", &stdout[..stdout.len().min(500)]);
 
     // Try to parse as JSON AgentResponse
     if let Ok(resp) = serde_json::from_str::<AgentResponse>(&stdout) {

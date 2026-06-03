@@ -1,5 +1,7 @@
 use base64::Engine;
 use serde_json::{json, Value};
+use std::process::Stdio;
+use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
 use crate::audio::AudioPlayback;
@@ -167,4 +169,114 @@ impl GeminiTts {
     log::debug!("gemini-tts: total elapsed {:?}", started.elapsed());
     Ok(())
   }
+}
+
+#[derive(Debug, Clone)]
+pub struct PiperConfig {
+  pub binary: String,
+  pub model_path: String,
+  pub sample_rate: u32,
+}
+
+pub struct PiperTts {
+  cfg: PiperConfig,
+}
+
+impl PiperTts {
+  pub fn new(cfg: PiperConfig) -> Self {
+    Self { cfg }
+  }
+
+  /// Synthesise `text` via the local Piper binary and play it back.
+  /// Returns once playback completes (or fails).
+  pub async fn speak(&self, text: &str) -> Result<(), String> {
+    let text = text.trim();
+    if text.is_empty() {
+      return Ok(());
+    }
+    log::info!(
+      "piper: synthesising ({} chars, model={})",
+      text.len(),
+      self.cfg.model_path
+    );
+    let started = std::time::Instant::now();
+
+    let mut child = Command::new(&self.cfg.binary)
+      .arg("--model")
+      .arg(&self.cfg.model_path)
+      .arg("--output-raw")
+      .stdin(Stdio::piped())
+      .stdout(Stdio::piped())
+      .stderr(Stdio::piped())
+      .spawn()
+      .map_err(|e| format!("piper spawn failed ({}): {e}", self.cfg.binary))?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+      stdin
+        .write_all(text.as_bytes())
+        .await
+        .map_err(|e| format!("piper stdin write: {e}"))?;
+      stdin.shutdown().await.ok();
+    }
+
+    let output = child
+      .wait_with_output()
+      .await
+      .map_err(|e| format!("piper wait: {e}"))?;
+
+    if !output.status.success() {
+      let stderr = String::from_utf8_lossy(&output.stderr);
+      return Err(format!("piper exited non-zero: {stderr}"));
+    }
+
+    // Raw PCM: 16-bit little-endian, mono, at `self.cfg.sample_rate`.
+    let mut samples: Vec<i16> = output
+      .stdout
+      .chunks_exact(2)
+      .map(|b| i16::from_le_bytes([b[0], b[1]]))
+      .collect();
+
+    if samples.is_empty() {
+      return Err("piper produced no audio".into());
+    }
+
+    // AudioPlayback expects 24kHz mono (audio::OUTPUT_SAMPLE_RATE).
+    // Resample from the model's native rate if different.
+    if self.cfg.sample_rate != 24_000 {
+      samples = resample_linear(&samples, self.cfg.sample_rate, 24_000);
+    }
+
+    let synth_elapsed = started.elapsed();
+    let audio_secs = samples.len() as f32 / 24_000.0;
+    log::info!(
+      "piper: synth done in {:?}, {:.2}s of audio",
+      synth_elapsed, audio_secs
+    );
+
+    AudioPlayback::play_pcm(samples)
+      .await
+      .map_err(|e| format!("piper playback failed: {e}"))?;
+
+    log::debug!("piper: total elapsed {:?}", started.elapsed());
+    Ok(())
+  }
+}
+
+/// Linear-interpolation resampler. Good enough for speech; cheap.
+fn resample_linear(samples: &[i16], from_rate: u32, to_rate: u32) -> Vec<i16> {
+  if from_rate == to_rate || samples.is_empty() {
+    return samples.to_vec();
+  }
+  let ratio = from_rate as f64 / to_rate as f64;
+  let out_len = (samples.len() as f64 / ratio) as usize;
+  let mut out = Vec::with_capacity(out_len);
+  for i in 0..out_len {
+    let src = i as f64 * ratio;
+    let lo = src.floor() as usize;
+    let hi = (lo + 1).min(samples.len() - 1);
+    let frac = src - lo as f64;
+    let s = samples[lo] as f64 * (1.0 - frac) + samples[hi] as f64 * frac;
+    out.push(s.clamp(-32768.0, 32767.0) as i16);
+  }
+  out
 }
