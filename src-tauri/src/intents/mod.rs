@@ -67,6 +67,10 @@ pub fn default_registry() -> IntentRegistry {
   r.register(Arc::new(system::OpenAppIntent));
   r.register(Arc::new(system::StartClaudeSessionIntent));
   r.register(Arc::new(system::RunShellCommandIntent));
+  r.register(Arc::new(system::ReadBrowserIntent));
+  r.register(Arc::new(system::OpenBrowserTabIntent));
+  r.register(Arc::new(system::NavigateBrowserIntent));
+  r.register(Arc::new(system::CloseBrowserTabIntent));
   r.register(Arc::new(agent_call::SendToAgentIntent));
   r.register(Arc::new(agent_call::ReadAgentStatusIntent));
   r
