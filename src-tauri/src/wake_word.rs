@@ -42,6 +42,14 @@ impl EnergyDetector {
     Self::new(25.0, Duration::from_secs(3), 512)
   }
 
+  /// Override the startup grace period. Tests use `Duration::ZERO` so a freshly
+  /// constructed detector triggers immediately instead of swallowing the first
+  /// second of frames.
+  pub fn with_grace_period(mut self, grace: Duration) -> Self {
+    self.grace_period = grace;
+    self
+  }
+
   fn rms(frame: &[i16]) -> f64 {
     if frame.is_empty() {
       return 0.0;
@@ -115,25 +123,33 @@ mod tests {
 
   #[test]
   fn silent_frame_does_not_trigger() {
-    let mut det = EnergyDetector::default_config();
+    let mut det = EnergyDetector::default_config().with_grace_period(Duration::ZERO);
     let frame = vec![0i16; 512];
     assert!(!det.process_frame(&frame));
   }
 
   #[test]
   fn loud_frame_triggers() {
-    let mut det = EnergyDetector::default_config();
+    let mut det = EnergyDetector::default_config().with_grace_period(Duration::ZERO);
     let frame = vec![10_000i16; 512];
     assert!(det.process_frame(&frame));
   }
 
   #[test]
   fn cooldown_prevents_rapid_retrigger() {
-    let mut det = EnergyDetector::new(100.0, Duration::from_secs(10), 512);
+    let mut det =
+      EnergyDetector::new(100.0, Duration::from_secs(10), 512).with_grace_period(Duration::ZERO);
     let loud = vec![10_000i16; 512];
     assert!(det.process_frame(&loud));
     // Immediately after, cooldown should block.
     assert!(!det.process_frame(&loud));
+  }
+
+  #[test]
+  fn grace_period_swallows_early_frames() {
+    // With a grace window active, even a loud frame is ignored at startup.
+    let mut det = EnergyDetector::default_config().with_grace_period(Duration::from_secs(60));
+    assert!(!det.process_frame(&vec![10_000i16; 512]));
   }
 
   #[test]
@@ -146,7 +162,8 @@ mod tests {
   #[tokio::test]
   async fn detector_sends_wake_signal() {
     let (audio_tx, audio_rx) = mpsc::unbounded_channel();
-    let engine = Box::new(EnergyDetector::new(100.0, Duration::from_millis(50), 4));
+    let engine =
+      Box::new(EnergyDetector::new(100.0, Duration::from_millis(50), 4).with_grace_period(Duration::ZERO));
 
     let mut wake_rx = WakeWordDetector::start(engine, audio_rx).unwrap();
 
