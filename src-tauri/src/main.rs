@@ -4,13 +4,13 @@
 use jarvis_lib::agent::AgentManager;
 use jarvis_lib::audio::AudioCapture;
 use jarvis_lib::config::Config;
-use jarvis_lib::gemini::{FunctionCall, FunctionResult, GeminiClient, Turn};
+use jarvis_lib::llm::{LlmClient, SYSTEM_PROMPT};
 use jarvis_lib::intents::{default_registry, IntentCtx, IntentRegistry};
 use jarvis_lib::memory::{self, MemoryStore, TraceEntry};
 use jarvis_lib::state::{AppState, AppStatus};
 use jarvis_lib::stt::{self, Stt, SttConfig};
 use jarvis_lib::tray::{create_tray, update_tray_icon};
-use jarvis_lib::tts::{GeminiTts, GeminiTtsConfig, PiperConfig, PiperTts, Tts, TtsConfig};
+use jarvis_lib::tts::{KokoroTts, Tts, TtsConfig};
 use jarvis_lib::vad::{self, VadConfig};
 use jarvis_lib::wake_word::{EnergyDetector, WakeWordDetector, WakeWordEngine};
 use serde_json::json;
@@ -100,7 +100,7 @@ fn main() {
     }
   };
 
-  let api_key = match config.gemini_api_key() {
+  let api_key = match config.llm_api_key() {
     Ok(k) => k,
     Err(e) => {
       log::error!("{e}");
@@ -121,7 +121,8 @@ fn main() {
     }
   });
 
-  let model = config.gemini.model.clone();
+  let llm_base_url = config.llm.base_url.clone();
+  let llm_model = config.llm.model.clone();
   let silence_timeout_secs = config.general.silence_timeout_secs;
   let stt_cfg = SttConfig {
     model_path: if config.stt.model_path.trim().is_empty() {
@@ -135,18 +136,10 @@ fn main() {
     voice: config.tts.voice.clone(),
     rate: config.tts.rate,
   };
-  let gemini_tts_enabled = config.gemini_tts.enabled;
-  let gemini_tts_cfg = GeminiTtsConfig {
-    api_key: api_key.clone(),
-    model: config.gemini_tts.model.clone(),
-    voice: config.gemini_tts.voice.clone(),
-  };
-  let piper_enabled = config.piper.enabled;
-  let piper_cfg = PiperConfig {
-    binary: config.piper.binary.clone(),
-    model_path: config.piper.model_path.clone(),
-    sample_rate: config.piper.sample_rate,
-  };
+  let kokoro_enabled = config.kokoro.enabled;
+  let kokoro_url = config.kokoro.url.clone();
+  let kokoro_voice = config.kokoro.voice.clone();
+  let kokoro_speed = config.kokoro.speed;
   let state = AppState::new(config);
 
   tauri::Builder::default()
@@ -155,12 +148,13 @@ fn main() {
       let app_handle = app.handle().clone();
       let state = Arc::clone(&state);
       let api_key = api_key.clone();
-      let model = model.clone();
+      let llm_base_url = llm_base_url.clone();
+      let llm_model = llm_model.clone();
       let agent_config = agent_config.clone();
       let stt_cfg = stt_cfg.clone();
       let tts_cfg = tts_cfg.clone();
-      let gemini_tts_cfg = gemini_tts_cfg.clone();
-      let piper_cfg = piper_cfg.clone();
+      let kokoro_url = kokoro_url.clone();
+      let kokoro_voice = kokoro_voice.clone();
 
       create_tray(&app_handle)?;
 
@@ -197,14 +191,15 @@ fn main() {
           app_handle,
           state,
           api_key,
-          model,
+          llm_base_url,
+          llm_model,
           agent_config,
           stt_cfg,
           tts_cfg,
-          gemini_tts_cfg,
-          gemini_tts_enabled,
-          piper_cfg,
-          piper_enabled,
+          kokoro_enabled,
+          kokoro_url,
+          kokoro_voice,
+          kokoro_speed,
           silence_timeout_secs,
         )
         .await;
@@ -260,17 +255,18 @@ async fn orchestration_loop(
   app: AppHandle,
   state: Arc<AppState>,
   api_key: String,
+  base_url: String,
   model: String,
   agent_config: jarvis_lib::config::AgentConfig,
   stt_cfg: SttConfig,
   tts_cfg: TtsConfig,
-  gemini_tts_cfg: GeminiTtsConfig,
-  gemini_tts_enabled: bool,
-  piper_cfg: PiperConfig,
-  piper_enabled: bool,
+  kokoro_enabled: bool,
+  kokoro_url: String,
+  kokoro_voice: String,
+  kokoro_speed: f32,
   silence_timeout_secs: u64,
 ) {
-  // One-time init: load whisper, prepare TTS, build Gemini client
+  // One-time init: load whisper, prepare TTS, build LLM client
   let stt = match Stt::new(stt_cfg) {
     Ok(s) => Arc::new(s),
     Err(e) => {
@@ -285,25 +281,11 @@ async fn orchestration_loop(
   let tts = Arc::new(Tts::new(tts_cfg));
   tts.warm_up().await;
 
-  let gemini_tts: Option<Arc<GeminiTts>> = if gemini_tts_enabled {
-    log::info!("gemini-tts enabled (voice={}, model={})", gemini_tts_cfg.voice, gemini_tts_cfg.model);
-    Some(Arc::new(GeminiTts::new(gemini_tts_cfg)))
+  let kokoro_tts: Option<Arc<KokoroTts>> = if kokoro_enabled {
+    log::info!("kokoro enabled (url={}, voice={})", kokoro_url, kokoro_voice);
+    Some(Arc::new(KokoroTts::new(kokoro_url, kokoro_voice, kokoro_speed)))
   } else {
-    log::info!("gemini-tts disabled");
-    None
-  };
-
-  let piper_tts: Option<Arc<PiperTts>> = if piper_enabled {
-    if piper_cfg.model_path.trim().is_empty() {
-      log::warn!("piper enabled but model_path is empty; piper disabled");
-      None
-    } else {
-      log::info!("piper enabled (binary={}, model={}, rate={})",
-        piper_cfg.binary, piper_cfg.model_path, piper_cfg.sample_rate);
-      Some(Arc::new(PiperTts::new(piper_cfg)))
-    }
-  } else {
-    log::info!("piper disabled");
+    log::info!("kokoro disabled — using macOS say");
     None
   };
 
@@ -319,7 +301,8 @@ async fn orchestration_loop(
     }
   };
 
-  let gemini = Arc::new(GeminiClient::new(api_key, model));
+  let llm = Arc::new(LlmClient::new(base_url, api_key, model));
+  let tools = Arc::new(LlmClient::tools_from_declarations(&declarations));
   let silence_timeout = Duration::from_secs(silence_timeout_secs);
 
   loop {
@@ -377,11 +360,10 @@ async fn orchestration_loop(
       &state,
       Arc::clone(&stt),
       Arc::clone(&tts),
-      gemini_tts.as_ref().map(Arc::clone),
-      piper_tts.as_ref().map(Arc::clone),
-      Arc::clone(&gemini),
+      kokoro_tts.as_ref().map(Arc::clone),
+      Arc::clone(&llm),
       Arc::clone(&registry),
-      Arc::clone(&declarations),
+      Arc::clone(&tools),
       memory.as_ref().map(Arc::clone),
       &agent_config,
       silence_timeout,
@@ -402,11 +384,10 @@ async fn run_session(
   state: &Arc<AppState>,
   stt: Arc<Stt>,
   tts: Arc<Tts>,
-  gemini_tts: Option<Arc<GeminiTts>>,
-  piper_tts: Option<Arc<PiperTts>>,
-  gemini: Arc<GeminiClient>,
+  kokoro_tts: Option<Arc<KokoroTts>>,
+  llm: Arc<LlmClient>,
   registry: Arc<IntentRegistry>,
-  declarations: Arc<Vec<serde_json::Value>>,
+  tools: Arc<Vec<serde_json::Value>>,
   memory: Option<Arc<MemoryStore>>,
   agent_config: &jarvis_lib::config::AgentConfig,
   silence_timeout: Duration,
@@ -424,7 +405,8 @@ async fn run_session(
 
   let launch_dir = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
   let mut agent = AgentManager::new(agent_config.clone(), launch_dir);
-  let mut history: Vec<Turn> = Vec::new();
+  let mut messages: Vec<serde_json::Value> =
+    vec![serde_json::json!({ "role": "system", "content": SYSTEM_PROMPT })];
   let mut last_active = Instant::now();
 
   loop {
@@ -447,43 +429,58 @@ async fn run_session(
       continue;
     }
 
-    last_active = Instant::now();
     let _ = pause_tx.send(true);
-    history.push(Turn::user_text(&user_text));
+    messages.push(serde_json::json!({ "role": "user", "content": user_text }));
+    trim_history(&mut messages, MAX_HISTORY_MESSAGES);
 
     let mut iters = 0;
     loop {
       iters += 1;
       if iters > 8 {
         log::warn!("Too many tool iterations in one turn; cutting off");
+        emit_ui(app, "error");
+        let msg = "That got too complicated — let me stop there.";
+        emit_speech(app, msg);
+        speak_with_fallback(kokoro_tts.as_deref(), &tts, msg).await;
         break;
       }
 
       emit_ui(app, "processing"); // thinking — typing sprite
-      let resp = match gemini.step(&history, &declarations).await {
+      let resp = match llm.step(&messages, &tools).await {
         Ok(r) => r,
         Err(e) => {
-          log::error!("Gemini error: {e}");
+          log::error!("LLM error: {e}");
           emit_ui(app, "error");
           let msg = "Sorry, I had trouble reaching my brain.";
           emit_speech(app, msg);
-          speak_with_fallback(piper_tts.as_deref(), gemini_tts.as_deref(), &tts, msg).await;
+          speak_with_fallback(kokoro_tts.as_deref(), &tts, msg).await;
           break;
         }
       };
-      history.push(resp.model_turn.clone());
+      messages.push(resp.assistant_message.clone());
 
       if !resp.calls.is_empty() {
+        // If the model narrated alongside the tool call, speak that preamble —
+        // otherwise it's silently lost (the tool branch never reads resp.text).
+        if let Some(preamble) = &resp.text {
+          emit_ui(app, "speaking");
+          emit_speech(app, preamble);
+          speak_with_fallback(kokoro_tts.as_deref(), &tts, preamble).await;
+        }
         *state.status.lock().await = AppStatus::Processing;
         let _ = update_tray_icon(app, AppStatus::Processing);
         emit_ui(app, "working"); // executing intents — lively activity sprites
 
-        let mut results = Vec::with_capacity(resp.calls.len());
-        for call in resp.calls {
-          let r = dispatch_intent(call, &registry, &mut agent, memory.as_deref()).await;
-          results.push(r);
+        for call in &resp.calls {
+          let result =
+            dispatch_intent(&call.name, call.args.clone(), &registry, &mut agent, memory.as_deref()).await;
+          let content = serde_json::to_string(&result).unwrap_or_else(|_| "{}".to_string());
+          messages.push(serde_json::json!({
+            "role": "tool",
+            "tool_call_id": call.id,
+            "content": content,
+          }));
         }
-        history.push(Turn::tool_results(&results));
 
         *state.status.lock().await = AppStatus::Active;
         let _ = update_tray_icon(app, AppStatus::Active);
@@ -493,7 +490,7 @@ async fn run_session(
       if let Some(text) = resp.text {
         emit_ui(app, "speaking");
         emit_speech(app, &text);
-        speak_with_fallback(piper_tts.as_deref(), gemini_tts.as_deref(), &tts, &text).await;
+        speak_with_fallback(kokoro_tts.as_deref(), &tts, &text).await;
       }
       break;
     }
@@ -516,48 +513,66 @@ async fn run_session(
   Ok(())
 }
 
-async fn speak_with_fallback(
-  piper: Option<&PiperTts>,
-  gemini_tts: Option<&GeminiTts>,
-  fallback: &Tts,
-  text: &str,
-) {
-  if let Some(p) = piper {
-    match p.speak(text).await {
+/// Speak via Kokoro; fall back to macOS `say` only if Kokoro fails (e.g. the
+/// server isn't up yet) so Jarvis never goes silent mid-conversation.
+async fn speak_with_fallback(kokoro: Option<&KokoroTts>, fallback: &Tts, text: &str) {
+  if let Some(k) = kokoro {
+    match k.speak(text).await {
       Ok(()) => return,
-      Err(e) => log::warn!("Piper TTS failed ({e}); trying Gemini TTS"),
-    }
-  }
-  if let Some(g) = gemini_tts {
-    match g.speak(text).await {
-      Ok(()) => return,
-      Err(e) => log::warn!("Gemini TTS failed ({e}); falling back to macOS say"),
+      Err(e) => log::warn!("kokoro TTS failed ({e}); falling back to macOS say"),
     }
   }
   let _ = fallback.speak(text).await;
 }
 
+/// Max messages to keep in a session's history (system prompt + a sliding
+/// window of recent turns) so a long sticky session can't grow context
+/// unbounded and brick itself once it overflows the model's window.
+const MAX_HISTORY_MESSAGES: usize = 40;
+
+/// Trim `messages` to the system prompt plus a recent window, resuming at a
+/// clean `user` boundary so we never orphan an assistant(tool_calls) message
+/// from its tool results (which OpenAI-compatible APIs reject).
+fn trim_history(messages: &mut Vec<serde_json::Value>, max_messages: usize) {
+  if messages.len() <= max_messages {
+    return;
+  }
+  let overflow = messages.len() - max_messages;
+  let mut cut = 1 + overflow; // first index to keep after the system prompt
+  while cut < messages.len()
+    && messages[cut].get("role").and_then(|r| r.as_str()) != Some("user")
+  {
+    cut += 1;
+  }
+  if cut >= messages.len() {
+    messages.truncate(1); // nothing clean to keep but the system prompt
+    return;
+  }
+  messages.drain(1..cut);
+}
+
 async fn dispatch_intent(
-  call: FunctionCall,
+  name: &str,
+  args: serde_json::Value,
   registry: &IntentRegistry,
   agent: &mut AgentManager,
   memory: Option<&MemoryStore>,
-) -> FunctionResult {
-  log::info!("intent dispatch: {} args={}", call.name, call.args);
+) -> serde_json::Value {
+  log::info!("intent dispatch: {} args={}", name, args);
   let started = std::time::Instant::now();
   let ts = memory::now_ms();
 
-  let response = match registry.get(&call.name) {
+  let response = match registry.get(name) {
     Some(intent) => {
       let mut ctx = IntentCtx { agent };
-      match intent.execute(call.args.clone(), &mut ctx).await {
+      match intent.execute(args.clone(), &mut ctx).await {
         Ok(v) => v,
         Err(e) => json!({ "error": e }),
       }
     }
     None => {
-      log::warn!("Unknown intent: {}", call.name);
-      json!({ "error": format!("Unknown intent: {}", call.name) })
+      log::warn!("Unknown intent: {}", name);
+      json!({ "error": format!("Unknown intent: {}", name) })
     }
   };
 
@@ -570,8 +585,8 @@ async fn dispatch_intent(
     let status = if error_msg.is_some() { "error" } else { "ok" };
     let trace = TraceEntry {
       ts,
-      intent: call.name.clone(),
-      args_json: serde_json::to_string(&call.args).ok(),
+      intent: name.to_string(),
+      args_json: serde_json::to_string(&args).ok(),
       result_status: status.into(),
       error_msg,
       duration_ms,
@@ -581,5 +596,5 @@ async fn dispatch_intent(
     }
   }
 
-  FunctionResult { name: call.name, response }
+  response
 }

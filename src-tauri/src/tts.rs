@@ -1,7 +1,4 @@
-use base64::Engine;
-use serde_json::{json, Value};
-use std::process::Stdio;
-use tokio::io::AsyncWriteExt;
+use serde_json::json;
 use tokio::process::Command;
 
 use crate::audio::AudioPlayback;
@@ -20,6 +17,8 @@ impl Default for TtsConfig {
   }
 }
 
+/// macOS `say` engine. Kept ONLY as a backstop for when the Kokoro server is
+/// unreachable, so Jarvis never goes silent mid-conversation.
 pub struct Tts {
   cfg: TtsConfig,
 }
@@ -35,7 +34,7 @@ impl Tts {
     if text.is_empty() {
       return Ok(());
     }
-    log::info!("tts: speaking ({} chars, voice={}, rate={})", text.len(), self.cfg.voice, self.cfg.rate);
+    log::info!("say: speaking ({} chars, voice={}, rate={})", text.len(), self.cfg.voice, self.cfg.rate);
     let started = std::time::Instant::now();
 
     let status = Command::new("say")
@@ -44,16 +43,16 @@ impl Tts {
       .arg(text)
       .status()
       .await
-      .map_err(|e| format!("tts spawn failed: {}", e))?;
+      .map_err(|e| format!("say spawn failed: {}", e))?;
 
     if !status.success() {
       return Err(format!("say exited non-zero: {:?}", status.code()));
     }
-    log::debug!("tts: done in {:?}", started.elapsed());
+    log::debug!("say: done in {:?}", started.elapsed());
     Ok(())
   }
 
-  /// Pre-warm the TTS pipeline. macOS loads the voice on first use; this hides that cost.
+  /// Pre-warm the backstop. macOS loads the voice on first use; this hides that cost.
   pub async fn warm_up(&self) {
     let _ = Command::new("say")
       .arg("-v").arg(&self.cfg.voice)
@@ -63,220 +62,70 @@ impl Tts {
   }
 }
 
-const GEMINI_TTS_BASE: &str = "https://generativelanguage.googleapis.com/v1beta";
-
-#[derive(Debug, Clone)]
-pub struct GeminiTtsConfig {
-  pub api_key: String,
-  pub model: String,
-  pub voice: String,
-}
-
-pub struct GeminiTts {
-  cfg: GeminiTtsConfig,
+/// Local Kokoro-82M TTS — Jarvis's voice. Talks to the warm Python server
+/// (`scripts/kokoro_server.py`) over HTTP and plays back the returned PCM.
+#[derive(Debug)]
+pub struct KokoroTts {
+  url: String,
+  voice: String,
+  speed: f32,
   http: reqwest::Client,
 }
 
-impl GeminiTts {
-  pub fn new(cfg: GeminiTtsConfig) -> Self {
+impl KokoroTts {
+  pub fn new(url: String, voice: String, speed: f32) -> Self {
     let http = reqwest::Client::builder()
-      .timeout(std::time::Duration::from_secs(30))
+      // Generous: a long sentence or a GC stall on the Kokoro server can take a
+      // while; we'd rather wait than drop to the robotic `say` backstop.
+      .timeout(std::time::Duration::from_secs(60))
       .build()
       .expect("reqwest client build");
-    Self { cfg, http }
+    Self { url, voice, speed, http }
   }
 
-  /// Synthesise `text` via Gemini's TTS endpoint and play it back.
-  /// Returns once playback completes (or fails).
+  /// Synthesise `text` via the local Kokoro server and play it back.
+  /// The server returns raw 16-bit little-endian PCM at 24kHz mono.
   pub async fn speak(&self, text: &str) -> Result<(), String> {
     let text = text.trim();
     if text.is_empty() {
       return Ok(());
     }
-    log::info!(
-      "gemini-tts: synthesising ({} chars, voice={}, model={})",
-      text.len(), self.cfg.voice, self.cfg.model
-    );
+    log::info!("kokoro: synthesising ({} chars, voice={})", text.len(), self.voice);
     let started = std::time::Instant::now();
-
-    let url = format!(
-      "{}/models/{}:generateContent?key={}",
-      GEMINI_TTS_BASE, self.cfg.model, self.cfg.api_key
-    );
-
-    let body = json!({
-      "contents": [{ "parts": [{ "text": text }] }],
-      "generationConfig": {
-        "responseModalities": ["AUDIO"],
-        "speechConfig": {
-          "voiceConfig": {
-            "prebuiltVoiceConfig": { "voiceName": self.cfg.voice }
-          }
-        }
-      }
-    });
 
     let resp = self
       .http
-      .post(&url)
-      .json(&body)
+      .post(&self.url)
+      .json(&json!({ "text": text, "voice": self.voice, "speed": self.speed }))
       .send()
       .await
-      .map_err(|e| format!("gemini-tts http error: {e}"))?;
+      .map_err(|e| format!("kokoro http error ({}): {e}", self.url))?;
 
     if !resp.status().is_success() {
-      let status = resp.status();
-      let body = resp.text().await.unwrap_or_default();
-      return Err(format!("gemini-tts http {}: {}", status, body));
+      return Err(format!("kokoro http {}", resp.status()));
     }
 
-    let v: Value = resp
-      .json()
+    let bytes = resp
+      .bytes()
       .await
-      .map_err(|e| format!("gemini-tts json parse: {e}"))?;
+      .map_err(|e| format!("kokoro body read: {e}"))?;
 
-    let b64 = v
-      .pointer("/candidates/0/content/parts/0/inlineData/data")
-      .and_then(|d| d.as_str())
-      .ok_or_else(|| {
-        format!(
-          "gemini-tts response missing inlineData.data: {}",
-          serde_json::to_string(&v).unwrap_or_default()
-        )
-      })?;
-
-    let pcm_bytes = base64::engine::general_purpose::STANDARD
-      .decode(b64)
-      .map_err(|e| format!("gemini-tts base64 decode: {e}"))?;
-
-    // Response is 16-bit little-endian PCM @ 24kHz mono — matches audio::OUTPUT_SAMPLE_RATE.
-    let samples: Vec<i16> = pcm_bytes
-      .chunks_exact(2)
-      .map(|b| i16::from_le_bytes([b[0], b[1]]))
-      .collect();
-
-    let synth_elapsed = started.elapsed();
-    let audio_secs = samples.len() as f32 / 24000.0;
-    log::info!(
-      "gemini-tts: synth done in {:?}, {:.2}s of audio",
-      synth_elapsed, audio_secs
-    );
-
-    AudioPlayback::play_pcm(samples)
-      .await
-      .map_err(|e| format!("gemini-tts playback failed: {e}"))?;
-
-    log::debug!("gemini-tts: total elapsed {:?}", started.elapsed());
-    Ok(())
-  }
-}
-
-#[derive(Debug, Clone)]
-pub struct PiperConfig {
-  pub binary: String,
-  pub model_path: String,
-  pub sample_rate: u32,
-}
-
-pub struct PiperTts {
-  cfg: PiperConfig,
-}
-
-impl PiperTts {
-  pub fn new(cfg: PiperConfig) -> Self {
-    Self { cfg }
-  }
-
-  /// Synthesise `text` via the local Piper binary and play it back.
-  /// Returns once playback completes (or fails).
-  pub async fn speak(&self, text: &str) -> Result<(), String> {
-    let text = text.trim();
-    if text.is_empty() {
-      return Ok(());
-    }
-    log::info!(
-      "piper: synthesising ({} chars, model={})",
-      text.len(),
-      self.cfg.model_path
-    );
-    let started = std::time::Instant::now();
-
-    let mut child = Command::new(&self.cfg.binary)
-      .arg("--model")
-      .arg(&self.cfg.model_path)
-      .arg("--output-raw")
-      .stdin(Stdio::piped())
-      .stdout(Stdio::piped())
-      .stderr(Stdio::piped())
-      .spawn()
-      .map_err(|e| format!("piper spawn failed ({}): {e}", self.cfg.binary))?;
-
-    if let Some(mut stdin) = child.stdin.take() {
-      stdin
-        .write_all(text.as_bytes())
-        .await
-        .map_err(|e| format!("piper stdin write: {e}"))?;
-      stdin.shutdown().await.ok();
-    }
-
-    let output = child
-      .wait_with_output()
-      .await
-      .map_err(|e| format!("piper wait: {e}"))?;
-
-    if !output.status.success() {
-      let stderr = String::from_utf8_lossy(&output.stderr);
-      return Err(format!("piper exited non-zero: {stderr}"));
-    }
-
-    // Raw PCM: 16-bit little-endian, mono, at `self.cfg.sample_rate`.
-    let mut samples: Vec<i16> = output
-      .stdout
+    // Raw PCM: 16-bit little-endian, mono, 24kHz (audio::OUTPUT_SAMPLE_RATE).
+    let samples: Vec<i16> = bytes
       .chunks_exact(2)
       .map(|b| i16::from_le_bytes([b[0], b[1]]))
       .collect();
 
     if samples.is_empty() {
-      return Err("piper produced no audio".into());
+      return Err("kokoro produced no audio".into());
     }
 
-    // AudioPlayback expects 24kHz mono (audio::OUTPUT_SAMPLE_RATE).
-    // Resample from the model's native rate if different.
-    if self.cfg.sample_rate != 24_000 {
-      samples = resample_linear(&samples, self.cfg.sample_rate, 24_000);
-    }
-
-    let synth_elapsed = started.elapsed();
     let audio_secs = samples.len() as f32 / 24_000.0;
-    log::info!(
-      "piper: synth done in {:?}, {:.2}s of audio",
-      synth_elapsed, audio_secs
-    );
+    log::info!("kokoro: synth done in {:?}, {:.2}s of audio", started.elapsed(), audio_secs);
 
     AudioPlayback::play_pcm(samples)
       .await
-      .map_err(|e| format!("piper playback failed: {e}"))?;
-
-    log::debug!("piper: total elapsed {:?}", started.elapsed());
+      .map_err(|e| format!("kokoro playback failed: {e}"))?;
     Ok(())
   }
-}
-
-/// Linear-interpolation resampler. Good enough for speech; cheap.
-fn resample_linear(samples: &[i16], from_rate: u32, to_rate: u32) -> Vec<i16> {
-  if from_rate == to_rate || samples.is_empty() {
-    return samples.to_vec();
-  }
-  let ratio = from_rate as f64 / to_rate as f64;
-  let out_len = (samples.len() as f64 / ratio) as usize;
-  let mut out = Vec::with_capacity(out_len);
-  for i in 0..out_len {
-    let src = i as f64 * ratio;
-    let lo = src.floor() as usize;
-    let hi = (lo + 1).min(samples.len() - 1);
-    let frac = src - lo as f64;
-    let s = samples[lo] as f64 * (1.0 - frac) + samples[hi] as f64 * frac;
-    out.push(s.clamp(-32768.0, 32767.0) as i16);
-  }
-  out
 }

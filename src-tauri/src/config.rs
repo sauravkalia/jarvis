@@ -5,16 +5,18 @@ use std::path::PathBuf;
 
 pub const DEFAULT_CONFIG: &str = r#"[general]
 wake_word = "jarvis"
-keyword_path = ""
 silence_timeout_secs = 30
 
-[gemini]
-api_key_env = "GEMINI_API_KEY"
-model = "gemini-2.5-flash"
-
-[porcupine]
-access_key_env = "PORCUPINE_ACCESS_KEY"
-sensitivity = 0.5
+[llm]
+# Jarvis's brain — any OpenAI-compatible chat endpoint. Default is Groq (free,
+# fast, great at tool-calls; get a key at console.groq.com/keys). Switch to a
+# local model by pointing base_url at Ollama:
+#   base_url = "http://localhost:11434/v1"
+#   model    = "gemma3:12b"
+#   api_key_env = "OLLAMA_API_KEY"   # any non-empty value; Ollama ignores it
+base_url = "https://api.groq.com/openai/v1"
+model = "llama-3.3-70b-versatile"
+api_key_env = "GROQ_API_KEY"
 
 [stt]
 # Download e.g. ggml-large-v3-turbo-q5_0.bin from huggingface.co/ggerganov/whisper.cpp
@@ -25,28 +27,16 @@ model_path = ""
 voice = "Samantha"
 rate = 220
 
-[gemini_tts]
-# When enabled, Jarvis uses Gemini's native voice (same as the Gemini app)
-# instead of macOS `say`. Falls back to macOS `say` on error.
+[kokoro]
+# Local Kokoro-82M TTS — Jarvis's voice. Runs as a small warm Python server
+# (run scripts/setup-kokoro.sh once, then scripts/start-kokoro.sh). macOS `say`
+# is only a backstop used if the Kokoro server is unreachable.
 enabled = true
-model = "gemini-2.5-flash-preview-tts"
-# Voices: Aoede (warm), Charon (deep), Kore (crisp), Puck (playful),
-# Fenrir (gravelly), Leda, Orus, Callirrhoe, Zephyr — full list in Gemini docs.
-voice = "Aoede"
-
-[piper]
-# Local TTS — fully offline, zero rate limits. When enabled, takes precedence
-# over gemini_tts (and macOS `say` becomes the final fallback).
-# Install: download piper binary from github.com/rhasspy/piper/releases
-# and a voice model from huggingface.co/rhasspy/piper-voices
-enabled = false
-# Absolute path to the piper binary, or just "piper" if it's on PATH.
-binary = "piper"
-# Absolute path to the .onnx voice model (the .onnx.json must be alongside).
-model_path = ""
-# Sample rate output by the model. Most "medium"/"high" Piper voices = 22050;
-# "low" quality voices = 16000. Read from the .onnx.json if unsure.
-sample_rate = 22050
+url = "http://127.0.0.1:8765/tts"
+# Voice — 54 options on the model card (af_heart, af_bella, am_michael, bf_emma…).
+voice = "af_heart"
+# Speaking pace. 1.0 = normal, >1 faster, <1 slower.
+speed = 1.0
 
 [agents.default]
 command = "claude"
@@ -60,69 +50,45 @@ default = true
 #[derive(Debug, Deserialize, Clone)]
 pub struct Config {
   pub general: GeneralConfig,
-  pub gemini: GeminiConfig,
-  pub porcupine: PorcupineConfig,
+  #[serde(default)]
+  pub llm: LlmConfig,
   #[serde(default)]
   pub stt: SttConfig,
   #[serde(default)]
   pub tts: TtsConfig,
   #[serde(default)]
-  pub gemini_tts: GeminiTtsConfig,
-  #[serde(default)]
-  pub piper: PiperConfig,
+  pub kokoro: KokoroConfig,
   #[serde(default)]
   pub agents: HashMap<String, AgentConfig>,
 }
 
 #[derive(Debug, Deserialize, Clone)]
-pub struct PiperConfig {
-  #[serde(default)]
+pub struct KokoroConfig {
+  #[serde(default = "default_kokoro_enabled")]
   pub enabled: bool,
-  #[serde(default = "default_piper_binary")]
-  pub binary: String,
-  #[serde(default)]
-  pub model_path: String,
-  #[serde(default = "default_piper_sample_rate")]
-  pub sample_rate: u32,
-}
-
-impl Default for PiperConfig {
-  fn default() -> Self {
-    Self {
-      enabled: false,
-      binary: default_piper_binary(),
-      model_path: String::new(),
-      sample_rate: default_piper_sample_rate(),
-    }
-  }
-}
-
-fn default_piper_binary() -> String { "piper".into() }
-fn default_piper_sample_rate() -> u32 { 22050 }
-
-#[derive(Debug, Deserialize, Clone)]
-pub struct GeminiTtsConfig {
-  #[serde(default = "default_gemini_tts_enabled")]
-  pub enabled: bool,
-  #[serde(default = "default_gemini_tts_model")]
-  pub model: String,
-  #[serde(default = "default_gemini_tts_voice")]
+  #[serde(default = "default_kokoro_url")]
+  pub url: String,
+  #[serde(default = "default_kokoro_voice")]
   pub voice: String,
+  #[serde(default = "default_kokoro_speed")]
+  pub speed: f32,
 }
 
-impl Default for GeminiTtsConfig {
+impl Default for KokoroConfig {
   fn default() -> Self {
     Self {
-      enabled: default_gemini_tts_enabled(),
-      model: default_gemini_tts_model(),
-      voice: default_gemini_tts_voice(),
+      enabled: default_kokoro_enabled(),
+      url: default_kokoro_url(),
+      voice: default_kokoro_voice(),
+      speed: default_kokoro_speed(),
     }
   }
 }
 
-fn default_gemini_tts_enabled() -> bool { true }
-fn default_gemini_tts_model() -> String { "gemini-2.5-flash-preview-tts".into() }
-fn default_gemini_tts_voice() -> String { "Aoede".into() }
+fn default_kokoro_enabled() -> bool { true }
+fn default_kokoro_url() -> String { "http://127.0.0.1:8765/tts".into() }
+fn default_kokoro_voice() -> String { "af_heart".into() }
+fn default_kokoro_speed() -> f32 { 1.0 }
 
 #[derive(Debug, Deserialize, Clone)]
 pub struct SttConfig {
@@ -163,8 +129,6 @@ fn default_rate() -> u32 { 220 }
 #[derive(Debug, Deserialize, Clone)]
 pub struct GeneralConfig {
   pub wake_word: String,
-  #[serde(default)]
-  pub keyword_path: String,
   #[serde(default = "default_silence_timeout")]
   pub silence_timeout_secs: u64,
 }
@@ -174,21 +138,28 @@ fn default_silence_timeout() -> u64 {
 }
 
 #[derive(Debug, Deserialize, Clone)]
-pub struct GeminiConfig {
-  pub api_key_env: String,
+pub struct LlmConfig {
+  #[serde(default = "default_llm_base_url")]
+  pub base_url: String,
+  #[serde(default = "default_llm_model")]
   pub model: String,
+  #[serde(default = "default_llm_api_key_env")]
+  pub api_key_env: String,
 }
 
-#[derive(Debug, Deserialize, Clone)]
-pub struct PorcupineConfig {
-  pub access_key_env: String,
-  #[serde(default = "default_sensitivity")]
-  pub sensitivity: f32,
+impl Default for LlmConfig {
+  fn default() -> Self {
+    Self {
+      base_url: default_llm_base_url(),
+      model: default_llm_model(),
+      api_key_env: default_llm_api_key_env(),
+    }
+  }
 }
 
-fn default_sensitivity() -> f32 {
-  0.5
-}
+fn default_llm_base_url() -> String { "https://api.groq.com/openai/v1".into() }
+fn default_llm_model() -> String { "llama-3.3-70b-versatile".into() }
+fn default_llm_api_key_env() -> String { "GROQ_API_KEY".into() }
 
 #[derive(Debug, Deserialize, Clone)]
 pub struct AgentConfig {
@@ -241,22 +212,12 @@ impl Config {
     self.agents.values().find(|a| a.default)
   }
 
-  /// Reads the Gemini API key from the env var specified in config.
-  pub fn gemini_api_key(&self) -> Result<String, String> {
-    std::env::var(&self.gemini.api_key_env).map_err(|_| {
+  /// Reads the LLM API key from the env var named in config (e.g. GROQ_API_KEY).
+  pub fn llm_api_key(&self) -> Result<String, String> {
+    std::env::var(&self.llm.api_key_env).map_err(|_| {
       format!(
-        "Environment variable '{}' not set",
-        self.gemini.api_key_env
-      )
-    })
-  }
-
-  /// Reads the Porcupine access key from the env var specified in config.
-  pub fn porcupine_access_key(&self) -> Result<String, String> {
-    std::env::var(&self.porcupine.access_key_env).map_err(|_| {
-      format!(
-        "Environment variable '{}' not set",
-        self.porcupine.access_key_env
+        "Environment variable '{}' not set (your brain provider's API key)",
+        self.llm.api_key_env
       )
     })
   }

@@ -85,5 +85,5 @@ async fn test_state_holds_config() {
   let state = AppState::new(config);
 
   assert_eq!(state.config.general.wake_word, "jarvis");
-  assert_eq!(state.config.gemini.model, "gemini-2.0-flash-live");
+  assert_eq!(state.config.llm.model, "llama-3.3-70b-versatile");
 }
