@@ -132,7 +132,14 @@ pub async fn run(
     tokio::select! {
       maybe_pause = pause_rx.recv() => {
         match maybe_pause {
-          Some(p) => vad.set_paused(p),
+          Some(p) => {
+            vad.set_paused(p);
+            // Drop any partial sub-chunk audio buffered before the pause so it
+            // doesn't prefix (and corrupt the start of) the next utterance.
+            if p {
+              staging.clear();
+            }
+          }
           None => {}
         }
       }

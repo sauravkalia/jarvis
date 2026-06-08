@@ -4,7 +4,7 @@ use tokio::sync::Mutex;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum AppStatus {
   Idle,       // Grey — listening for wake word
-  Active,     // Green — Gemini session open
+  Active,     // Green — LLM session open
   Processing, // Orange — agent executing
   Error,      // Red — error state
 }

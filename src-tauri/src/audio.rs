@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 
 pub const SAMPLE_RATE: u32 = 16000;       // Input (mic) sample rate
-pub const OUTPUT_SAMPLE_RATE: u32 = 24000; // Output (Gemini TTS) sample rate
+pub const OUTPUT_SAMPLE_RATE: u32 = 24000; // Output PCM rate (Kokoro TTS emits 24kHz)
 pub const CHANNELS: u16 = 1;
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
@@ -149,7 +149,7 @@ impl StreamingPlayer {
         buffer_size: cpal::BufferSize::Default,
       };
 
-      // Gemini outputs at 24kHz, device might be 48kHz — upsample if needed
+      // Kokoro outputs at 24kHz, device might be 48kHz — upsample if needed
       let upsample_ratio = out_rate as f64 / OUTPUT_SAMPLE_RATE as f64;
       let need_upsample = out_rate != SAMPLE_RATE;
       let ch = out_channels as usize;
@@ -227,15 +227,25 @@ impl AudioPlayback {
   pub async fn play_pcm(data: Vec<i16>) -> Result<(), BoxError> {
     let handle = tokio::task::spawn_blocking(move || -> Result<(), BoxError> {
       let player = StreamingPlayer::start()?;
+      // Deadline scales with the clip's real duration (+ margin) so long replies
+      // aren't silently truncated by a fixed cap.
+      let audio_secs = data.len() as f64 / OUTPUT_SAMPLE_RATE as f64;
+      let deadline = std::time::Instant::now()
+        + std::time::Duration::from_secs_f64(audio_secs + 5.0);
       player.push(&data);
-      // Wait until buffer is drained
-      let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
       loop {
         if player.buffered_samples() == 0 {
-          std::thread::sleep(std::time::Duration::from_millis(50));
+          // The in-process buffer is empty but the device still has audio
+          // queued; wait out device/render latency so word-final sounds aren't
+          // clipped before we tear the stream down.
+          std::thread::sleep(std::time::Duration::from_millis(250));
           break;
         }
         if std::time::Instant::now() >= deadline {
+          log::warn!(
+            "play_pcm hit deadline with {} samples still buffered; truncating",
+            player.buffered_samples()
+          );
           break;
         }
         std::thread::sleep(std::time::Duration::from_millis(10));

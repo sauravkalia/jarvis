@@ -21,6 +21,8 @@ pub struct EnergyDetector {
   frame_len: usize,
   created_at: Instant,
   grace_period: Duration,
+  consecutive: u32,
+  min_consecutive: u32,
 }
 
 impl EnergyDetector {
@@ -32,6 +34,8 @@ impl EnergyDetector {
       frame_len,
       created_at: Instant::now(),
       grace_period: Duration::from_secs(1),
+      consecutive: 0,
+      min_consecutive: 3,
     }
   }
 
@@ -47,6 +51,13 @@ impl EnergyDetector {
   /// second of frames.
   pub fn with_grace_period(mut self, grace: Duration) -> Self {
     self.grace_period = grace;
+    self
+  }
+
+  /// Override how many consecutive above-threshold frames are required to fire.
+  /// Tests use 1 to trigger on a single frame.
+  pub fn with_min_consecutive(mut self, n: u32) -> Self {
+    self.min_consecutive = n.max(1);
     self
   }
 
@@ -74,6 +85,14 @@ impl WakeWordEngine for EnergyDetector {
       log::debug!("Audio energy: {:.1} (threshold: {:.1})", energy, self.threshold);
     }
     if energy < self.threshold {
+      self.consecutive = 0;
+      return false;
+    }
+    // Require several consecutive above-threshold frames so a single loud
+    // transient (door slam, cough, click) can't open a whole session and feed
+    // noise to Whisper (which then hallucinates phantom commands).
+    self.consecutive += 1;
+    if self.consecutive < self.min_consecutive {
       return false;
     }
     if let Some(last) = self.last_trigger {
@@ -82,6 +101,7 @@ impl WakeWordEngine for EnergyDetector {
       }
     }
     self.last_trigger = Some(Instant::now());
+    self.consecutive = 0;
     true
   }
 
@@ -130,15 +150,28 @@ mod tests {
 
   #[test]
   fn loud_frame_triggers() {
-    let mut det = EnergyDetector::default_config().with_grace_period(Duration::ZERO);
+    let mut det = EnergyDetector::default_config()
+      .with_grace_period(Duration::ZERO)
+      .with_min_consecutive(1);
     let frame = vec![10_000i16; 512];
     assert!(det.process_frame(&frame));
   }
 
   #[test]
+  fn requires_sustained_energy_not_single_transient() {
+    // Default requires 3 consecutive loud frames; a lone transient must not fire.
+    let mut det = EnergyDetector::default_config().with_grace_period(Duration::ZERO);
+    let loud = vec![10_000i16; 512];
+    assert!(!det.process_frame(&loud));
+    assert!(!det.process_frame(&loud));
+    assert!(det.process_frame(&loud)); // 3rd consecutive -> sustained
+  }
+
+  #[test]
   fn cooldown_prevents_rapid_retrigger() {
-    let mut det =
-      EnergyDetector::new(100.0, Duration::from_secs(10), 512).with_grace_period(Duration::ZERO);
+    let mut det = EnergyDetector::new(100.0, Duration::from_secs(10), 512)
+      .with_grace_period(Duration::ZERO)
+      .with_min_consecutive(1);
     let loud = vec![10_000i16; 512];
     assert!(det.process_frame(&loud));
     // Immediately after, cooldown should block.
@@ -162,8 +195,11 @@ mod tests {
   #[tokio::test]
   async fn detector_sends_wake_signal() {
     let (audio_tx, audio_rx) = mpsc::unbounded_channel();
-    let engine =
-      Box::new(EnergyDetector::new(100.0, Duration::from_millis(50), 4).with_grace_period(Duration::ZERO));
+    let engine = Box::new(
+      EnergyDetector::new(100.0, Duration::from_millis(50), 4)
+        .with_grace_period(Duration::ZERO)
+        .with_min_consecutive(1),
+    );
 
     let mut wake_rx = WakeWordDetector::start(engine, audio_rx).unwrap();
 
