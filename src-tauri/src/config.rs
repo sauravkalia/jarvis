@@ -171,11 +171,13 @@ impl Config {
     let config_path = Self::config_path()?;
 
     if !config_path.exists() {
-      let parent = config_path.parent().unwrap();
+      let parent = config_path.parent().ok_or_else(|| {
+        format!("Config path has no parent directory: {}", config_path.display())
+      })?;
       fs::create_dir_all(parent)
-        .map_err(|e| format!("Failed to create config dir: {e}"))?;
+        .map_err(|e| format!("Failed to create config dir: {}", e))?;
       fs::write(&config_path, DEFAULT_CONFIG)
-        .map_err(|e| format!("Failed to write default config: {e}"))?;
+        .map_err(|e| format!("Failed to write default config: {}", e))?;
       return Err(format!(
         "Created default config at {}. Please set your API keys in environment variables.",
         config_path.display()
@@ -183,15 +185,15 @@ impl Config {
     }
 
     let contents = fs::read_to_string(&config_path)
-      .map_err(|e| format!("Failed to read config: {e}"))?;
+      .map_err(|e| format!("Failed to read config: {}", e))?;
 
     toml::from_str(&contents)
-      .map_err(|e| format!("Failed to parse config: {e}"))
+      .map_err(|e| format!("Failed to parse config: {}", e))
   }
 
   /// Parse config from a TOML string directly.
   pub fn from_str(s: &str) -> Result<Self, String> {
-    toml::from_str(s).map_err(|e| format!("Failed to parse config: {e}"))
+    toml::from_str(s).map_err(|e| format!("Failed to parse config: {}", e))
   }
 
   /// Returns the agent config where `default = true`, if any.
@@ -222,5 +224,52 @@ impl Config {
   fn config_path() -> Result<PathBuf, String> {
     let home = dirs::home_dir().ok_or("Could not determine home directory")?;
     Ok(home.join(".jarvis").join("config.toml"))
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use std::env;
+  use std::fs::{self, File};
+  use std::io::Write;
+  use tempfile::TempDir;
+
+  #[test]
+  fn test_load_missing_config_returns_helpful_error() {
+    // Set up a temporary home directory with no config
+    let temp_dir = TempDir::new().unwrap();
+    let temp_home = temp_dir.path();
+    
+    // Save original home and set temp
+    let original_home = env::var_os("HOME");
+    env::set_var("HOME", temp_home);
+    
+    // Remove any existing config path
+    let config_path = temp_home.join(".jarvis").join("config.toml");
+    if config_path.exists() {
+      fs::remove_file(&config_path).unwrap();
+    }
+    
+    // Also remove the .jarvis dir if it exists
+    let jarvis_dir = temp_home.join(".jarvis");
+    if jarvis_dir.exists() {
+      fs::remove_dir_all(&jarvis_dir).unwrap();
+    }
+    
+    // Call load - it should create default config and return error
+    let result = Config::load();
+    
+    // Should return error with helpful message about config location
+    assert!(result.is_err());
+    let err = result.unwrap_err();
+    assert!(err.contains(".jarvis/config.toml"));
+    
+    // Restore original home
+    if let Some(h) = original_home {
+      env::set_var("HOME", h);
+    } else {
+      env::remove_var("HOME");
+    }
   }
 }

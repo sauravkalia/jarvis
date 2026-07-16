@@ -225,7 +225,13 @@ async fn orchestration_loop(
 
   let gemini_tts: Option<Arc<GeminiTts>> = if gemini_tts_enabled {
     log::info!("gemini-tts enabled (voice={}, model={})", gemini_tts_cfg.voice, gemini_tts_cfg.model);
-    Some(Arc::new(GeminiTts::new(gemini_tts_cfg)))
+    match GeminiTts::new(gemini_tts_cfg) {
+      Ok(tts) => Some(Arc::new(tts)),
+      Err(e) => {
+        log::error!("gemini-tts init failed: {}. Using macOS say.", e);
+        None
+      }
+    }
   } else {
     log::info!("gemini-tts disabled; using macOS say");
     None
@@ -243,7 +249,13 @@ async fn orchestration_loop(
     }
   };
 
-  let gemini = Arc::new(GeminiClient::new(api_key, model));
+  let gemini = match GeminiClient::new(api_key, model) {
+    Ok(client) => Arc::new(client),
+    Err(e) => {
+      log::error!("gemini client init failed: {}", e);
+      return;
+    }
+  };
   let silence_timeout = Duration::from_secs(silence_timeout_secs);
 
   loop {
