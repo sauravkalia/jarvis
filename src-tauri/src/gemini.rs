@@ -13,16 +13,17 @@ pub fn map_error_to_friendly(error: &str, status: Option<u16>) -> String {
             500 => "Sorry, my brain isn't responding right now. Please try again.".into(),
             502 | 503 | 504 => "Sorry, the service is temporarily unavailable. Please try again shortly.".into(),
             _ if code >= 500 => "Sorry, there seems to be a server issue. Please try again.".into(),
-            _ => error.into(),
+            _ => "Sorry, something went wrong talking to my brain. Please try again.".into(),
         };
     }
 
-    // Network-level errors (no status code)
-    if error.contains("connection refused")
-        || error.contains("timeout")
-        || error.contains("network")
-        || error.contains("dns")
-        || error.contains("offline")
+    // Network-level errors (no status code) - lowercase for case-insensitive matching
+    let e = error.to_lowercase();
+    if e.contains("connection refused")
+        || e.contains("timeout")
+        || e.contains("network")
+        || e.contains("dns")
+        || e.contains("offline")
     {
         return "Sorry, I can't reach the server right now. Please check your connection and try again.".into();
     }
@@ -62,8 +63,42 @@ mod tests {
     #[test]
     fn test_error_mapping_unknown() {
         let friendly = map_error_to_friendly("gemini http 404: Not Found", Some(404));
-        // Should pass through for non-429/5xx codes
-        assert!(friendly.contains("404") || friendly.contains("Not Found"));
+        // Should NOT pass through raw error for non-429/5xx codes
+        assert!(!friendly.contains("404"));
+        assert!(!friendly.contains("Not Found"));
+        assert!(friendly.contains("try again"));
+    }
+
+    #[test]
+    fn test_error_mapping_no_body_leak_5xx() {
+        // Raw body with sensitive info must not appear in friendly message
+        let friendly = map_error_to_friendly(
+            "gemini http 500: secret-internal-details",
+            Some(500),
+        );
+        assert!(!friendly.contains("secret-internal-details"));
+        assert!(!friendly.contains("500"));
+    }
+
+    #[test]
+    fn test_error_mapping_no_body_leak_404() {
+        // Raw body must not appear for 404 either
+        let friendly = map_error_to_friendly(
+            "gemini http 404: {\"error\": \"resource not found\"}",
+            Some(404),
+        );
+        assert!(!friendly.contains("resource not found"));
+        assert!(!friendly.contains("404"));
+    }
+
+    #[test]
+    fn test_error_mapping_case_insensitive_network() {
+        // Network errors with capital letters should still be caught
+        let friendly = map_error_to_friendly("gemini http error: Connection Refused", None);
+        assert!(friendly.contains("can't reach") || friendly.contains("connection"));
+
+        let friendly2 = map_error_to_friendly("gemini http error: Timeout", None);
+        assert!(friendly2.contains("can't reach") || friendly2.contains("connection"));
     }
 }
 
