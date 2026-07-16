@@ -3,6 +3,7 @@ use serde_json::{json, Value};
 use tokio::process::Command;
 
 use crate::audio::AudioPlayback;
+use crate::gemini::map_error_to_friendly;
 
 #[derive(Debug, Clone)]
 pub struct TtsConfig {
@@ -120,12 +121,18 @@ impl GeminiTts {
       .json(&body)
       .send()
       .await
-      .map_err(|e| format!("gemini-tts http error: {e}"))?;
+      .map_err(|e| {
+        let raw = format!("gemini-tts http error: {e}");
+        log::warn!("TTS request failed: {}", raw);
+        map_error_to_friendly(&raw, None)
+      })?;
 
     if !resp.status().is_success() {
       let status = resp.status();
       let body = resp.text().await.unwrap_or_default();
-      return Err(format!("gemini-tts http {}: {}", status, body));
+      let raw = format!("gemini-tts http {}: {}", status, body);
+      log::warn!("TTS request failed: {}", raw);
+      return Err(map_error_to_friendly(&raw, Some(status.as_u16())));
     }
 
     let v: Value = resp

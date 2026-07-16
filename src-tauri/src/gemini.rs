@@ -3,6 +3,70 @@ use serde_json::{json, Value};
 
 const GEMINI_API_BASE: &str = "https://generativelanguage.googleapis.com/v1beta";
 
+/// Maps LLM errors to friendly, speakable messages for the user.
+/// The raw error is logged; only the friendly message is returned to the voice pipeline.
+pub fn map_error_to_friendly(error: &str, status: Option<u16>) -> String {
+    // Check for specific status codes
+    if let Some(code) = status {
+        return match code {
+            429 => "Sorry, I'm getting too many requests right now. Please try again in a moment.".into(),
+            500 => "Sorry, my brain isn't responding right now. Please try again.".into(),
+            502 | 503 | 504 => "Sorry, the service is temporarily unavailable. Please try again shortly.".into(),
+            _ if code >= 500 => "Sorry, there seems to be a server issue. Please try again.".into(),
+            _ => error.into(),
+        };
+    }
+
+    // Network-level errors (no status code)
+    if error.contains("connection refused")
+        || error.contains("timeout")
+        || error.contains("network")
+        || error.contains("dns")
+        || error.contains("offline")
+    {
+        return "Sorry, I can't reach the server right now. Please check your connection and try again.".into();
+    }
+
+    // Default: return the original error (will be logged, not spoken)
+    error.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_error_mapping_429() {
+        let friendly = map_error_to_friendly("gemini http 429: Too Many Requests", Some(429));
+        assert!(friendly.contains("too many requests") || friendly.contains("try again"));
+    }
+
+    #[test]
+    fn test_error_mapping_500() {
+        let friendly = map_error_to_friendly("gemini http 500: Internal Server Error", Some(500));
+        assert!(friendly.contains("brain") || friendly.contains("try again"));
+    }
+
+    #[test]
+    fn test_error_mapping_5xx() {
+        let friendly = map_error_to_friendly("gemini http 502: Bad Gateway", Some(502));
+        assert!(friendly.contains("temporarily unavailable") || friendly.contains("try again"));
+    }
+
+    #[test]
+    fn test_error_mapping_network_error() {
+        let friendly = map_error_to_friendly("gemini http error: connection timeout", None);
+        assert!(friendly.contains("can't reach") || friendly.contains("connection"));
+    }
+
+    #[test]
+    fn test_error_mapping_unknown() {
+        let friendly = map_error_to_friendly("gemini http 404: Not Found", Some(404));
+        // Should pass through for non-429/5xx codes
+        assert!(friendly.contains("404") || friendly.contains("Not Found"));
+    }
+}
+
 const SYSTEM_PROMPT: &str = r#"You are Jarvis, a voice assistant for software developers on macOS. You help by executing tasks through function calls. Be concise and direct.
 
 You have TWO types of capabilities:
@@ -130,12 +194,18 @@ impl GeminiClient {
       .json(&body)
       .send()
       .await
-      .map_err(|e| format!("gemini http error: {}", e))?;
+      .map_err(|e| {
+        let raw = format!("gemini http error: {}", e);
+        log::warn!("LLM request failed: {}", raw);
+        map_error_to_friendly(&raw, None)
+      })?;
 
     if !resp.status().is_success() {
       let status = resp.status();
       let body = resp.text().await.unwrap_or_default();
-      return Err(format!("gemini http {}: {}", status, body));
+      let raw = format!("gemini http {}: {}", status, body);
+      log::warn!("LLM request failed: {}", raw);
+      return Err(map_error_to_friendly(&raw, Some(status.as_u16())));
     }
 
     let v: Value = resp.json().await.map_err(|e| format!("gemini json parse: {}", e))?;
