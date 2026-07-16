@@ -76,12 +76,12 @@ pub struct GeminiTts {
 }
 
 impl GeminiTts {
-  pub fn new(cfg: GeminiTtsConfig) -> Self {
+  pub fn new(cfg: GeminiTtsConfig) -> Result<Self, String> {
     let http = reqwest::Client::builder()
       .timeout(std::time::Duration::from_secs(30))
       .build()
-      .expect("reqwest client build");
-    Self { cfg, http }
+      .map_err(|e| format!("Failed to build reqwest client: {}", e))?;
+    Ok(Self { cfg, http })
   }
 
   /// Synthesise `text` via Gemini's TTS endpoint and play it back.

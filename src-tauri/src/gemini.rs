@@ -93,12 +93,12 @@ pub struct GeminiClient {
 }
 
 impl GeminiClient {
-  pub fn new(api_key: impl Into<String>, model: impl Into<String>) -> Self {
+  pub fn new(api_key: impl Into<String>, model: impl Into<String>) -> Result<Self, String> {
     let http = reqwest::Client::builder()
       .timeout(std::time::Duration::from_secs(30))
       .build()
-      .expect("reqwest client build");
-    Self { api_key: api_key.into(), model: model.into(), http }
+      .map_err(|e| format!("Failed to build reqwest client: {}", e))?;
+    Ok(Self { api_key: api_key.into(), model: model.into(), http })
   }
 
   /// Run one model turn against the given conversation history.
