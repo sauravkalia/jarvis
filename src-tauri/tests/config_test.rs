@@ -37,3 +37,45 @@ access_key_env = "PV_KEY"
   assert!(config.agents.is_empty());
   assert!(config.default_agent().is_none());
 }
+
+#[test]
+fn test_porcupine_sensitivity_valid() {
+  let config_str = r#"
+[general]
+wake_word = "jarvis"
+
+[gemini]
+api_key_env = "MY_KEY"
+model = "gemini-pro"
+
+[porcupine]
+access_key_env = "PV_KEY"
+sensitivity = 0.5
+"#;
+
+  let config = Config::from_str(config_str).expect("should parse config with valid sensitivity");
+  config.validate().expect("validation should pass for sensitivity = 0.5");
+}
+
+#[test]
+fn test_porcupine_sensitivity_out_of_range() {
+  let config_str = r#"
+[general]
+wake_word = "jarvis"
+
+[gemini]
+api_key_env = "MY_KEY"
+model = "gemini-pro"
+
+[porcupine]
+access_key_env = "PV_KEY"
+sensitivity = 1.5
+"#;
+
+  let config = Config::from_str(config_str).expect("should parse config with out-of-range sensitivity");
+  let result = config.validate();
+  
+  assert!(result.is_err());
+  let err_msg = result.unwrap_err();
+  assert!(err_msg.contains("sensitivity"), "error message should mention 'sensitivity': {}", err_msg);
+}

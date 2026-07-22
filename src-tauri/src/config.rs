@@ -224,3 +224,23 @@ impl Config {
     Ok(home.join(".jarvis").join("config.toml"))
   }
 }
+
+impl PorcupineConfig {
+  /// Validates that sensitivity is within the inclusive range 0.0..=1.0.
+  pub fn validate(&self) -> Result<(), String> {
+    if !(0.0..=1.0).contains(&self.sensitivity) {
+      return Err(format!(
+        "porcupine.sensitivity must be between 0.0 and 1.0, got {}",
+        self.sensitivity
+      ));
+    }
+    Ok(())
+  }
+}
+
+impl Config {
+  /// Validates the config after loading/parsing.
+  pub fn validate(&self) -> Result<(), String> {
+    self.porcupine.validate()
+  }
+}
