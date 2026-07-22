@@ -194,6 +194,15 @@ impl Config {
     toml::from_str(s).map_err(|e| format!("Failed to parse config: {e}"))
   }
 
+  /// Save the config to `~/.jarvis/config.toml`.
+  pub fn save(&self) -> Result<(), String> {
+    let config_path = Self::config_path()?;
+    let toml_string = toml::to_string_pretty(self)
+      .map_err(|e| format!("Failed to serialize config: {e}"))?;
+    fs::write(&config_path, toml_string)
+      .map_err(|e| format!("Failed to write config: {e}"))
+  }
+
   /// Returns the agent config where `default = true`, if any.
   pub fn default_agent(&self) -> Option<&AgentConfig> {
     self.agents.values().find(|a| a.default)
